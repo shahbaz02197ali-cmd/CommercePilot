@@ -1,0 +1,11 @@
+*{box-sizing:border-box}body{margin:0;background:#f3f5fa;color:#172033;font-family:Inter,Arial,sans-serif}a{text-decoration:none;color:inherit}
+.layout{display:grid;grid-template-columns:250px 1fr;min-height:100vh}.side{background:#101a32;color:#edf2ff;padding:24px 16px}.logo{font-size:22px;font-weight:850;margin:5px 8px 30px}
+.nav{display:grid;gap:5px}.nav a{padding:11px 12px;border-radius:9px;color:#c4cee2;font-size:14px}.nav a:hover,.nav a.active{background:#263858;color:#fff}
+.content{padding:30px;max-width:1500px;width:100%;margin:auto}.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:25px}
+h1{font-size:29px;margin:0 0 6px}h2{font-size:18px;margin:0 0 15px}.muted{color:#748096;font-size:13px}.tag{background:#e5f6ed;color:#147345;padding:8px 12px;border-radius:25px;font-size:12px;font-weight:700}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.card{background:white;border:1px solid #e7eaf1;border-radius:14px;padding:19px;box-shadow:0 5px 18px #1b2b4a08}.metric{font-size:26px;font-weight:800;margin-top:9px}.label{color:#778196;font-size:13px}
+.panel{margin-top:20px;background:#fff;border:1px solid #e7eaf1;border-radius:14px;padding:20px}.line{display:flex;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid #eef0f5;font-size:14px}.line:last-child{border:0}
+.btn{display:inline-block;background:#3157d5;color:#fff;border:0;border-radius:9px;padding:11px 15px;font-weight:700;cursor:pointer}.btn.secondary{background:#e9eefc;color:#2445aa}
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.price{font-size:25px;font-weight:800;margin:8px 0}.notice{background:#fff8e8;border:1px solid #f4e1ac;color:#765512;padding:12px;border-radius:10px;font-size:13px}
+@media(max-width:950px){.layout{grid-template-columns:1fr}.side{padding:16px}.nav{grid-template-columns:repeat(3,1fr)}.content{padding:18px}.cards{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:560px){.cards,.plans{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}.nav{grid-template-columns:repeat(2,1fr)}}

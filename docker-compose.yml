@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: commercepilot
+      POSTGRES_USER: commercepilot
+      POSTGRES_PASSWORD: change_me
+    ports:
+      - "5432:5432"
+    volumes:
+      - commercepilot_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U commercepilot -d commercepilot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+volumes:
+  commercepilot_pg:

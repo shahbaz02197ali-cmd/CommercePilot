@@ -1,0 +1,13 @@
+const menu=["Dashboard","My Stores","Products","Product Research","Listings","Orders","Inventory","Customers & CRM","Marketing","Email Automation","AI Product Studio","AI Image Studio","AI Chatbot","Client Research","Finance & Earnings","Reports","Import / Export","Team","Settings"];
+const plans=[["Free","$0","1 free listing"],["Starter","$25/mo","3 listings"],["Growth","$75/mo","8 listings"],["Professional","$150/mo","20 listings"],["Business","$200/mo","25 listings"],["Enterprise","$300/mo","40 listings"]];
+export default function Home(){
+ return <div className="layout"><aside className="side"><div className="logo">CommercePilot</div><nav className="nav">{menu.map((m,i)=><a className={i===0?"active":""} href="#" key={m}>{m}</a>)}</nav></aside>
+ <main className="content"><header className="top"><div><h1>Business command center</h1><div className="muted">Manage stores, products, customers and growth in one workspace.</div></div><span className="tag">DEMO WORKSPACE</span></header>
+ <div className="notice">Demo workspace uses sample figures only. No real marketplace accounts, payments or email campaigns are connected yet.</div>
+ <section className="cards" style={{marginTop:16}}>{[["Total revenue","$25,450"],["Orders","1,240"],["Estimated profit","$8,150"],["Expenses","$12,300"]].map(x=><div className="card" key={x[0]}><div className="label">{x[0]}</div><div className="metric">{x[1]}</div></div>)}</section>
+ <section className="cards" style={{marginTop:14}}>{[["Connected stores","3"],["Active products","1"],["Open support tickets","4"],["Automations","6"]].map(x=><div className="card" key={x[0]}><div className="label">{x[0]}</div><div className="metric">{x[1]}</div></div>)}</section>
+ <section className="panel"><h2>Store performance</h2>{[["Amazon","$12,500"],["eBay","$5,200"],["Shopify","$7,750"]].map(x=><div className="line" key={x[0]}><b>{x[0]}</b><span>{x[1]}</span></div>)}</section>
+ <section className="panel"><h2>Monthly subscription plans</h2><div className="plans">{plans.map(p=><div className="card" key={p[0]}><b>{p[0]}</b><div className="price">{p[1]}</div><div className="muted">{p[2]}</div><p className="muted">Product management and plan-based access.</p><a className="btn secondary" href="#">View plan</a></div>)}</div></section>
+ <section className="panel"><h2>Quick actions</h2><div className="line"><span>Create a product draft</span><a className="btn" href="#">Open products</a></div><div className="line"><span>Build an abandoned-cart workflow</span><a className="btn secondary" href="#">Automation center</a></div><div className="line"><span>Connect a marketplace</span><a className="btn secondary" href="#">My stores</a></div></section>
+ </main></div>;
+}
