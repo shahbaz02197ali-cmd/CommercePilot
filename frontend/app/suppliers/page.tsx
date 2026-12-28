@@ -1,0 +1,2 @@
+import DataWorkspace from "@/components/DataWorkspace";
+export default function Page(){return <DataWorkspace title="Suppliers" subtitle="Keep supplier contact and sourcing notes." endpoint="/api/suppliers" fields={[{"key":"name","label":"Supplier name","required":true},{"key":"email","label":"Email","type":"email"},{"key":"country","label":"Country"},{"key":"notes","label":"Notes","type":"textarea"}]} columns={["id","name","email","country","notes"]}/>;}
