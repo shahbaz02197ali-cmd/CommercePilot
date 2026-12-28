@@ -149,3 +149,131 @@ def stores(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.scalars(select(ConnectedStore).where(ConnectedStore.user_id == user.id)).all()
     return [{"id":s.id,"platform":s.platform,"store_name":s.store_name,"status":s.connection_status} for s in rows]
 
+
+class CustomerIn(BaseModel):
+    email: EmailStr | None = None
+    name: str = Field(default="", max_length=160)
+    country: str = Field(default="", max_length=80)
+    marketing_consent: bool = False
+
+class OrderIn(BaseModel):
+    channel: str = Field(default="manual", max_length=40)
+    status: str = Field(default="pending", max_length=40)
+    currency: str = Field(default="USD", min_length=3, max_length=3)
+    subtotal: float = Field(default=0, ge=0)
+    shipping: float = Field(default=0, ge=0)
+    fees: float = Field(default=0, ge=0)
+    total: float = Field(default=0, ge=0)
+    customer_id: int | None = None
+
+class InventoryIn(BaseModel):
+    product_id: int
+    quantity_delta: int
+    note: str = ""
+
+class SupplierIn(BaseModel):
+    name: str = Field(min_length=2, max_length=180)
+    email: str = ""
+    country: str = ""
+    notes: str = ""
+
+class AutomationIn(BaseModel):
+    name: str = Field(min_length=2, max_length=180)
+    trigger_event: str = Field(min_length=2, max_length=80)
+    action_type: str = Field(min_length=2, max_length=80)
+    enabled: bool = False
+    config_json: str = "{}"
+
+class CampaignIn(BaseModel):
+    name: str = Field(min_length=2, max_length=180)
+    subject: str = ""
+    body_html: str = ""
+
+class TicketIn(BaseModel):
+    customer_email: str = ""
+    subject: str = Field(min_length=2, max_length=255)
+    priority: str = "normal"
+    body: str = ""
+
+@app.get("/api/customers")
+def list_customers(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Customer).where(Customer.user_id == user.id).order_by(Customer.id.desc())).all()
+    return [{"id":x.id,"email":x.email,"name":x.name,"country":x.country,"marketing_consent":x.marketing_consent} for x in rows]
+
+@app.post("/api/customers", status_code=201)
+def create_customer(payload: CustomerIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = Customer(user_id=user.id, **payload.model_dump())
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id":row.id,"message":"Customer saved"}
+
+@app.get("/api/orders")
+def list_orders(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Order).where(Order.user_id == user.id).order_by(Order.id.desc())).all()
+    return [{"id":x.id,"channel":x.channel,"status":x.status,"currency":x.currency,"subtotal":x.subtotal,"shipping":x.shipping,"fees":x.fees,"total":x.total,"customer_id":x.customer_id,"created_at":x.created_at} for x in rows]
+
+@app.post("/api/orders", status_code=201)
+def create_order(payload: OrderIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if payload.customer_id and not db.scalar(select(Customer).where(Customer.id == payload.customer_id, Customer.user_id == user.id)):
+        raise HTTPException(404, "Customer not found")
+    row = Order(user_id=user.id, **payload.model_dump())
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id":row.id,"message":"Order saved"}
+
+@app.get("/api/inventory/movements")
+def inventory_movements(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(InventoryMovement).where(InventoryMovement.user_id == user.id).order_by(InventoryMovement.id.desc())).all()
+    return [{"id":x.id,"product_id":x.product_id,"movement_type":x.movement_type,"quantity_delta":x.quantity_delta,"note":x.note,"created_at":x.created_at} for x in rows]
+
+@app.post("/api/inventory/movements", status_code=201)
+def add_inventory_movement(payload: InventoryIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    product = db.scalar(select(Product).where(Product.id == payload.product_id, Product.user_id == user.id))
+    if not product: raise HTTPException(404, "Product not found")
+    if product.quantity + payload.quantity_delta < 0: raise HTTPException(400, "Insufficient stock")
+    product.quantity += payload.quantity_delta
+    row = InventoryMovement(user_id=user.id, product_id=product.id, movement_type="adjustment", quantity_delta=payload.quantity_delta, note=payload.note)
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id":row.id,"stock":product.quantity}
+
+@app.get("/api/suppliers")
+def list_suppliers(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Supplier).where(Supplier.user_id == user.id).order_by(Supplier.id.desc())).all()
+    return [{"id":x.id,"name":x.name,"email":x.email,"country":x.country,"notes":x.notes} for x in rows]
+
+@app.post("/api/suppliers", status_code=201)
+def create_supplier(payload: SupplierIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = Supplier(user_id=user.id, **payload.model_dump())
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id":row.id,"message":"Supplier saved"}
+
+@app.get("/api/automations")
+def list_automations(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Automation).where(Automation.user_id == user.id).order_by(Automation.id.desc())).all()
+    return [{"id":x.id,"name":x.name,"trigger_event":x.trigger_event,"action_type":x.action_type,"enabled":x.enabled,"config_json":x.config_json} for x in rows]
+
+@app.post("/api/automations", status_code=201)
+def create_automation(payload: AutomationIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = Automation(user_id=user.id, **payload.model_dump())
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id":row.id,"message":"Automation saved. Execution engine/provider integration is not enabled yet."}
+
+@app.get("/api/campaigns")
+def list_campaigns(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(EmailCampaign).where(EmailCampaign.user_id == user.id).order_by(EmailCampaign.id.desc())).all()
+    return [{"id":x.id,"name":x.name,"subject":x.subject,"body_html":x.body_html,"status":x.status} for x in rows]
+
+@app.post("/api/campaigns", status_code=201)
+def create_campaign(payload: CampaignIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = EmailCampaign(user_id=user.id, **payload.model_dump())
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id":row.id,"status":row.status,"message":"Campaign draft saved. Email delivery provider is not configured."}
+
+@app.get("/api/support/tickets")
+def list_tickets(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(SupportTicket).where(SupportTicket.user_id == user.id).order_by(SupportTicket.id.desc())).all()
+    return [{"id":x.id,"customer_email":x.customer_email,"subject":x.subject,"status":x.status,"priority":x.priority,"body":x.body} for x in rows]
+
+@app.post("/api/support/tickets", status_code=201)
+def create_ticket(payload: TicketIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = SupportTicket(user_id=user.id, **payload.model_dump())
+    db.add(row); db.commit(); db.refresh(row)
+    return {"id":row.id,"message":"Support ticket created"}
