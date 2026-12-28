@@ -80,3 +80,20 @@ These integrations require developer accounts, credentials, review/approval wher
 - Verify all payment webhooks and transaction confirmations server-side.
 - Add tenant-isolation tests and a security review.
 - Apply consent, unsubscribe, retention and privacy controls to customer tracking/email.
+
+## Hosted deployment (Render Blueprint)
+
+A low-cost Render Blueprint is included in `render.yaml`. To deploy it:
+1. Create or sign in to a Render account.
+2. Connect the GitHub repository `shahbaz02197ali-cmd/CommercePilot`.
+3. In Render, create a new Blueprint and select this repository.
+4. Review the services and database in `render.yaml`, then approve creation.
+5. Wait for the API health check and frontend build to complete.
+6. Confirm the frontend's `NEXT_PUBLIC_API_URL` points to the deployed API and that the API CORS origin matches the frontend URL.
+
+The Blueprint requests free-tier resources where available. Free database plans may have lifecycle/availability limits and are not recommended for production customer data. Check the provider's current pricing and backup policy before launch.
+
+## Current implementation status
+Seller account authentication, product catalogue, listing limits, stores overview, customers, manual orders, stock adjustments, suppliers, campaign drafts, automation definitions and support tickets have database-backed API routes and workspace screens. Automated campaign delivery, automation execution, AI provider calls, payment checkout/webhooks and marketplace OAuth/sync are not enabled until their provider accounts, credentials and production verification are completed. The UI labels these features as pending rather than pretending they are connected.
+
+A GitHub Actions workflow is included at `.github/workflows/ci.yml` for backend syntax checks and a frontend production build. A successful workflow run must be confirmed in the repository's Actions tab before considering the build verified.
