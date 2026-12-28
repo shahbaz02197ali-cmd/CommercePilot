@@ -1,4 +1,4 @@
-import base64, hashlib, hmac, json, time
+import base64, hashlib, hmac, json, os, time
 from fastapi import HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
@@ -9,7 +9,7 @@ from .models import User
 bearer = HTTPBearer(auto_error=False)
 
 def hash_password(password: str) -> str:
-    salt = __import__("os").urandom(16)
+    salt = os.urandom(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310000)
     return base64.b64encode(salt).decode() + "$" + base64.b64encode(digest).decode()
 
@@ -37,12 +37,15 @@ def create_token(user_id: int) -> str:
 def decode_token(token: str) -> int:
     try:
         header, payload, signature = token.split(".")
+        header_data = json.loads(base64.urlsafe_b64decode(header + "=" * (-len(header) % 4)))
+        if header_data.get("alg") != "HS256" or header_data.get("typ") != "JWT":
+            raise ValueError()
         signing = f"{header}.{payload}".encode()
         expected = _b64(hmac.new(settings.secret_key.encode(), signing, hashlib.sha256).digest())
         if not hmac.compare_digest(signature, expected):
             raise ValueError()
         data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-        if data["exp"] < int(time.time()):
+        if data["exp"] <= int(time.time()):
             raise ValueError()
         return int(data["sub"])
     except Exception:

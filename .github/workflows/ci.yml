@@ -15,6 +15,11 @@ jobs:
           python-version: "3.12"
       - run: pip install -r backend/requirements.txt
       - run: python -m compileall -q backend/app
+      - run: python -m unittest discover -s tests -v
+        working-directory: backend
+        env:
+          APP_ENV: test
+          SECRET_KEY: test
   frontend-build:
     runs-on: ubuntu-latest
     steps:
@@ -22,7 +27,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - run: npm install
+      - run: npm ci
+        working-directory: frontend
+      - run: npm audit --omit=dev
         working-directory: frontend
       - run: npm run build
         working-directory: frontend

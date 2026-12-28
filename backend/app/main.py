@@ -25,12 +25,30 @@ class LoginIn(BaseModel):
 class ProductIn(BaseModel):
     sku: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=2, max_length=240)
-    description: str = ""
-    price: float = Field(gt=0)
-    cost: float = Field(default=0, ge=0)
-    currency: str = Field(default="USD", min_length=3, max_length=3)
+    description: str = Field(default="", max_length=10000)
+    price: float = Field(gt=0, allow_inf_nan=False)
+    cost: float = Field(default=0, ge=0, allow_inf_nan=False)
+    currency: str = Field(default="USD", min_length=3, max_length=3, pattern="^[A-Za-z]{3}$")
     quantity: int = Field(default=0, ge=0)
     status: str = Field(default="draft", pattern="^(draft|active)$")
+
+class ProductPatch(BaseModel):
+    sku: str | None = Field(default=None, min_length=1, max_length=100)
+    title: str | None = Field(default=None, min_length=2, max_length=240)
+    description: str | None = Field(default=None, max_length=10000)
+    price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    cost: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    currency: str | None = Field(default=None, min_length=3, max_length=3, pattern="^[A-Za-z]{3}$")
+    quantity: int | None = Field(default=None, ge=0)
+    status: str | None = Field(default=None, pattern="^(draft|active|archived)$")
+
+    def changes(self):
+        return self.model_dump(exclude_unset=True, exclude_none=True)
+
+def active_listing_count(db: Session, user_id: int) -> int:
+    return db.scalar(
+        select(func.count(Product.id)).where(Product.user_id == user_id, Product.status == "active")
+    ) or 0
 
 def subscription_for(db: Session, user_id: int):
     sub = db.scalar(select(Subscription).where(Subscription.user_id == user_id).order_by(Subscription.id.desc()))
@@ -113,11 +131,10 @@ def create_product(payload: ProductIn, user: User = Depends(current_user), db: S
     plan_key = sub.get("plan_key","free")
     limit = PLANS.get(plan_key, PLANS["free"])["listing_limit"]
     if plan_key == "free":
-        # Free allowance is one lifetime listing; archiving it does not reset the allowance.
         count = db.scalar(select(func.count(Product.id)).where(Product.user_id == user.id)) or 0
     else:
-        count = db.scalar(select(func.count(Product.id)).where(Product.user_id == user.id, Product.status != "archived")) or 0
-    if count >= limit:
+        count = active_listing_count(db, user.id)
+    if (plan_key == "free" and count >= limit) or (payload.status == "active" and count >= limit):
         raise HTTPException(402, f"Listing limit reached ({limit}). Upgrade your monthly plan.")
     if db.scalar(select(Product).where(Product.user_id == user.id, Product.sku == payload.sku)):
         raise HTTPException(409, "SKU already exists in your account")
@@ -126,17 +143,27 @@ def create_product(payload: ProductIn, user: User = Depends(current_user), db: S
     return {"id":p.id,"sku":p.sku,"title":p.title,"status":p.status}
 
 @app.patch("/api/products/{product_id}")
-def update_product(product_id: int, payload: ProductIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def update_product(product_id: int, payload: ProductPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.scalar(select(Product).where(Product.id == product_id, Product.user_id == user.id))
     if not p: raise HTTPException(404, "Product not found")
-    sub = subscription_for(db, user.id)
-    plan_key = sub.get("plan_key", "free")
-    limit = PLANS.get(plan_key, PLANS["free"])["listing_limit"]
-    if p.status == "archived":
-        active_count = db.scalar(select(func.count(Product.id)).where(Product.user_id == user.id, Product.status != "archived")) or 0
-        if active_count >= limit:
+    changes = payload.changes()
+    if not changes:
+        raise HTTPException(422, "At least one product field must be provided")
+    if "sku" in changes and db.scalar(
+        select(Product).where(
+            Product.user_id == user.id,
+            Product.sku == changes["sku"],
+            Product.id != product_id,
+        )
+    ):
+        raise HTTPException(409, "SKU already exists in your account")
+    if changes.get("status") == "active" and p.status != "active":
+        sub = subscription_for(db, user.id)
+        limit = PLANS.get(sub.get("plan_key", "free"), PLANS["free"])["listing_limit"]
+        if active_listing_count(db, user.id) >= limit:
             raise HTTPException(402, f"Listing limit reached ({limit}). Upgrade your monthly plan.")
-    for k,v in payload.model_dump().items(): setattr(p,k,v)
+    for key, value in changes.items():
+        setattr(p, key, value)
     db.commit()
     return {"message":"Product updated","id":p.id}
 

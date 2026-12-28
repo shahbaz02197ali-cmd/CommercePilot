@@ -26,6 +26,8 @@ uvicorn app.main:app --reload
 API: http://127.0.0.1:8000  
 Swagger docs: http://127.0.0.1:8000/docs
 
+Run the backend regression tests from `backend/` with `python -m unittest discover -s tests -v`.
+
 Demo login is created automatically on first run:
 - Email: `demo@commercepilot.local`
 - Password: `DemoPass123!`
@@ -73,6 +75,7 @@ These integrations require developer accounts, credentials, review/approval wher
 
 ## Security before production
 - Replace `SECRET_KEY`, demo credentials and CORS settings.
+- Production startup rejects a missing/default or shorter-than-32-character `SECRET_KEY`.
 - Use HTTPS and managed secrets.
 - Use PostgreSQL, migrations, backups and monitoring.
 - Add rate limiting, MFA, email verification and password reset.
