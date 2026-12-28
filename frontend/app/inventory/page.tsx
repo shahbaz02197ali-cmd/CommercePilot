@@ -1,0 +1,2 @@
+import DataWorkspace from "@/components/DataWorkspace";
+export default function Page(){return <DataWorkspace title="Inventory" subtitle="Adjust stock and keep an auditable movement history." endpoint="/api/inventory/movements" fields={[{"key":"product_id","label":"Product ID","type":"number","required":true},{"key":"quantity_delta","label":"Quantity change (+/-)","type":"number","required":true},{"key":"note","label":"Reason"}]} columns={["id","product_id","movement_type","quantity_delta","note"]}/>;}
