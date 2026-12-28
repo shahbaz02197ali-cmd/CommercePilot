@@ -1,11 +1,12 @@
 from datetime import datetime, timezone
+import os
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func
 from .database import Base, engine, get_db, SessionLocal
-from .models import User, Product, Subscription, ConnectedStore, Order
+from .models import User, Product, Subscription, ConnectedStore, Order, Customer, InventoryMovement, Supplier, Automation, EmailCampaign, SupportTicket
 from .security import hash_password, verify_password, create_token, current_user
 from .config import settings
 from .plans import PLANS
@@ -44,6 +45,8 @@ def subscription_for(db: Session, user_id: int):
     return {"plan_key":sub.plan_key, "status":sub.status, "period_end":sub.current_period_end}
 
 def seed_demo():
+    if os.getenv("APP_ENV", "development").lower() != "development":
+        return
     db = SessionLocal()
     try:
         if db.scalar(select(User).where(User.email == settings.demo_email)):
@@ -64,7 +67,7 @@ seed_demo()
 
 @app.get("/health")
 def health():
-    return {"status":"ok","service":"CommercePilot API","environment":"development"}
+    return {"status":"ok","service":"CommercePilot API","environment":os.getenv("APP_ENV", "development")}
 
 @app.get("/api/plans")
 def plans():
@@ -146,6 +149,3 @@ def stores(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.scalars(select(ConnectedStore).where(ConnectedStore.user_id == user.id)).all()
     return [{"id":s.id,"platform":s.platform,"store_name":s.store_name,"status":s.connection_status} for s in rows]
 
-@app.get("/api/demo/info")
-def demo_info():
-    return {"email":settings.demo_email,"password":settings.demo_password,"warning":"Local development demo credentials. Change before deployment."}
