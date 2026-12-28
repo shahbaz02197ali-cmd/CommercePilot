@@ -30,7 +30,7 @@ class ProductIn(BaseModel):
     cost: float = Field(default=0, ge=0)
     currency: str = Field(default="USD", min_length=3, max_length=3)
     quantity: int = Field(default=0, ge=0)
-    status: str = "draft"
+    status: str = Field(default="draft", pattern="^(draft|active)$")
 
 def subscription_for(db: Session, user_id: int):
     sub = db.scalar(select(Subscription).where(Subscription.user_id == user_id).order_by(Subscription.id.desc()))
@@ -129,6 +129,13 @@ def create_product(payload: ProductIn, user: User = Depends(current_user), db: S
 def update_product(product_id: int, payload: ProductIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.scalar(select(Product).where(Product.id == product_id, Product.user_id == user.id))
     if not p: raise HTTPException(404, "Product not found")
+    sub = subscription_for(db, user.id)
+    plan_key = sub.get("plan_key", "free")
+    limit = PLANS.get(plan_key, PLANS["free"])["listing_limit"]
+    if p.status == "archived":
+        active_count = db.scalar(select(func.count(Product.id)).where(Product.user_id == user.id, Product.status != "archived")) or 0
+        if active_count >= limit:
+            raise HTTPException(402, f"Listing limit reached ({limit}). Upgrade your monthly plan.")
     for k,v in payload.model_dump().items(): setattr(p,k,v)
     db.commit()
     return {"message":"Product updated","id":p.id}
@@ -252,7 +259,7 @@ def list_automations(user: User = Depends(current_user), db: Session = Depends(g
 
 @app.post("/api/automations", status_code=201)
 def create_automation(payload: AutomationIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    row = Automation(user_id=user.id, **payload.model_dump())
+    row = Automation(user_id=user.id, **{**payload.model_dump(), "enabled": False})
     db.add(row); db.commit(); db.refresh(row)
     return {"id":row.id,"message":"Automation saved. Execution engine/provider integration is not enabled yet."}
 
