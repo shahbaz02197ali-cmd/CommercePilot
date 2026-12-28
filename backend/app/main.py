@@ -109,7 +109,11 @@ def create_product(payload: ProductIn, user: User = Depends(current_user), db: S
     sub = subscription_for(db, user.id)
     plan_key = sub.get("plan_key","free")
     limit = PLANS.get(plan_key, PLANS["free"])["listing_limit"]
-    count = db.scalar(select(func.count(Product.id)).where(Product.user_id == user.id, Product.status != "archived")) or 0
+    if plan_key == "free":
+        # Free allowance is one lifetime listing; archiving it does not reset the allowance.
+        count = db.scalar(select(func.count(Product.id)).where(Product.user_id == user.id)) or 0
+    else:
+        count = db.scalar(select(func.count(Product.id)).where(Product.user_id == user.id, Product.status != "archived")) or 0
     if count >= limit:
         raise HTTPException(402, f"Listing limit reached ({limit}). Upgrade your monthly plan.")
     if db.scalar(select(Product).where(Product.user_id == user.id, Product.sku == payload.sku)):
