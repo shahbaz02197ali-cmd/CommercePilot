@@ -1,0 +1,39 @@
+databases:
+  - name: commercepilot-db
+    plan: free
+    databaseName: commercepilot
+    user: commercepilot
+
+services:
+  - type: web
+    name: commercepilot-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: commercepilot-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://commercepilot-web.onrender.com
+      - key: ACCESS_TOKEN_HOURS
+        value: "12"
+
+  - type: web
+    name: commercepilot-web
+    runtime: node
+    plan: free
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        value: https://commercepilot-api.onrender.com
