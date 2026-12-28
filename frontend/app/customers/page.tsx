@@ -1,2 +1,2 @@
-import DataWorkspace from "@/components/DataWorkspace";
+import DataWorkspace from "../../components/DataWorkspace";
 export default function Page(){return <DataWorkspace title="Customers" subtitle="Manage customer contacts and marketing consent." endpoint="/api/customers" fields={[{"key":"name","label":"Customer name","required":true},{"key":"email","label":"Email","type":"email"},{"key":"country","label":"Country"},{"key":"marketing_consent","label":"Marketing consent","type":"checkbox"}]} columns={["id","name","email","country","marketing_consent"]}/>;}
