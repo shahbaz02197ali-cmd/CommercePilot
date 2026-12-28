@@ -1,0 +1,2 @@
+import DataWorkspace from "@/components/DataWorkspace";
+export default function Page(){return <DataWorkspace title="Support Tickets" subtitle="Track customer support requests in your workspace." endpoint="/api/support/tickets" fields={[{"key":"customer_email","label":"Customer email","type":"email"},{"key":"subject","label":"Subject","required":true},{"key":"priority","label":"Priority","required":true},{"key":"body","label":"Message","type":"textarea"}]} columns={["id","customer_email","subject","status","priority"]}/>;}
