@@ -1,14 +1,28 @@
+import asyncio
+import hashlib
+import hmac
+import io
+import json
 import unittest
 
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from starlette.datastructures import UploadFile
 
+from app.admin import (
+    UserUpdate,
+    admin_overview,
+    admin_user_detail,
+    update_user,
+)
+from app.billing import verify_stripe_signature
+from app.catalog import export_products, import_products, validate_csv_for_user
 from app.database import Base
 from app.main import ProductIn, ProductPatch, archive_product, create_product, update_product
-from app.models import Product, Subscription, User
-from app.security import create_token, decode_token, hash_password, verify_password
+from app.models import Product, Subscription, SubscriptionPlan, User
+from app.security import current_admin, create_token, decode_token, hash_password, verify_password
 
 
 class CommercePilotApiTests(unittest.TestCase):
@@ -30,10 +44,26 @@ class CommercePilotApiTests(unittest.TestCase):
             full_name="Other Seller",
             password_hash="unused",
         )
-        self.db.add_all([self.user, self.other_user])
+        self.admin = User(
+            email="admin@example.com",
+            full_name="Test Admin",
+            password_hash="unused",
+            role="admin",
+        )
+        self.db.add_all([self.user, self.other_user, self.admin])
         self.db.commit()
         self.db.add(Subscription(user_id=self.user.id, plan_key="free", status="active"))
         self.db.add(Subscription(user_id=self.other_user.id, plan_key="starter", status="active"))
+        self.db.add_all([
+            SubscriptionPlan(
+                plan_key="free", name="Free", price_cents=0, interval=None,
+                listing_limit=1, features_json="[]",
+            ),
+            SubscriptionPlan(
+                plan_key="starter", name="Starter", price_cents=2500, interval="month",
+                listing_limit=3, features_json="[]",
+            ),
+        ])
         self.db.commit()
 
     def tearDown(self):
@@ -92,6 +122,105 @@ class CommercePilotApiTests(unittest.TestCase):
         token = create_token(self.user.id)
         with self.assertRaises(HTTPException):
             decode_token(token[:-1] + ("A" if token[-1] != "A" else "B"))
+
+    def test_seller_cannot_access_admin_authorization(self):
+        with self.assertRaises(HTTPException) as raised:
+            current_admin(user=self.user)
+        self.assertEqual(raised.exception.status_code, 403)
+        self.assertIs(current_admin(user=self.admin), self.admin)
+
+    def test_admin_overview_and_user_detail_omit_credentials(self):
+        overview = admin_overview(admin=self.admin, db=self.db)
+        detail = admin_user_detail(self.user.id, admin=self.admin, db=self.db)
+        self.assertEqual(overview["users"]["total"], 3)
+        self.assertEqual(detail["email"], self.user.email)
+        self.assertNotIn("password_hash", detail)
+        self.assertNotIn("access_token", detail)
+
+    def test_admin_can_suspend_users_but_not_themselves(self):
+        result = update_user(
+            self.user.id,
+            UserUpdate(is_active=False),
+            admin=self.admin,
+            db=self.db,
+        )
+        self.assertFalse(result["is_active"])
+        with self.assertRaises(HTTPException) as raised:
+            update_user(
+                self.admin.id,
+                UserUpdate(is_active=False),
+                admin=self.admin,
+                db=self.db,
+            )
+        self.assertEqual(raised.exception.status_code, 400)
+
+    def test_csv_import_validation_is_row_scoped_and_respects_free_allowance(self):
+        content = (
+            "sku,title,price\n"
+            "CSV-1,Valid product,14.50\n"
+            "CSV-2,Second product,not-a-price\n"
+        ).encode()
+        records, errors = validate_csv_for_user(self.db, self.user, content)
+        self.assertEqual([row["row"] for row in records], [2])
+        self.assertEqual([error["row"] for error in errors], [3])
+
+        two_valid_rows = b"sku,title,price\nCSV-1,One,14.50\nCSV-2,Two,8.00\n"
+        records, errors = validate_csv_for_user(self.db, self.user, two_valid_rows)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(errors[-1]["row"], 3)
+
+    def test_csv_import_commits_valid_rows_and_rejects_bad_rows_without_partial_writes(self):
+        valid_file = UploadFile(
+            filename="products.csv",
+            file=io.BytesIO(b"sku,title,price\nCSV-1,Valid product,14.50\n"),
+        )
+        result = asyncio.run(import_products(file=valid_file, user=self.user, db=self.db))
+        self.assertEqual(result["imported"], 1)
+
+        invalid_file = UploadFile(
+            filename="products.csv",
+            file=io.BytesIO(b"sku,title,price\nCSV-2,Valid,11.00\nCSV-3,Bad,NaN\n"),
+        )
+        with self.assertRaises(HTTPException) as raised:
+            asyncio.run(import_products(file=invalid_file, user=self.other_user, db=self.db))
+        self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(
+            self.db.scalar(select(Product).where(Product.user_id == self.other_user.id)),
+            None,
+        )
+
+    def test_csv_export_is_tenant_scoped_and_formula_safe(self):
+        create_product(
+            ProductIn(sku="OWN-1", title="=HYPERLINK(\"bad\")", price=3),
+            user=self.user,
+            db=self.db,
+        )
+        create_product(
+            ProductIn(sku="OTHER-1", title="Other seller", price=3),
+            user=self.other_user,
+            db=self.db,
+        )
+        response = export_products(user=self.user, db=self.db)
+        exported = response.body.decode()
+        self.assertIn("'=HYPERLINK", exported)
+        self.assertIn("OWN-1", exported)
+        self.assertNotIn("OTHER-1", exported)
+
+    def test_stripe_webhook_signature_is_verified_and_timestamp_limited(self):
+        body = json.dumps({"id": "evt_test", "type": "invoice.paid"}).encode()
+        timestamp = 1_800_000_000
+        secret = "whsec_unit_test"
+        signature = hmac.new(
+            secret.encode(),
+            str(timestamp).encode() + b"." + body,
+            hashlib.sha256,
+        ).hexdigest()
+        header = f"t={timestamp},v1={signature}"
+        verify_stripe_signature(body, header, secret, now=timestamp)
+        with self.assertRaises(ValueError):
+            verify_stripe_signature(body, "t=1,v1=wrong", secret, now=timestamp)
+        with self.assertRaises(ValueError):
+            verify_stripe_signature(body, header, secret, now=timestamp + 301)
 
 
 if __name__ == "__main__":

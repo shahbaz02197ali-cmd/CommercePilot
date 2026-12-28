@@ -1,19 +1,30 @@
-from datetime import datetime, timezone
+from contextlib import asynccontextmanager
 import os
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func
-from .database import Base, engine, get_db, SessionLocal
+from .database import get_db, SessionLocal
 from .models import User, Product, Subscription, ConnectedStore, Order, Customer, InventoryMovement, Supplier, Automation, EmailCampaign, SupportTicket
 from .security import hash_password, verify_password, create_token, current_user
 from .config import settings
-from .plans import PLANS
+from .plans import active_listing_count, current_subscription as subscription_state, plan_catalogue, plan_for, total_product_count
+from .admin import router as admin_router
+from .billing import router as billing_router
+from .catalog import router as catalog_router
+from .product_schemas import ProductIn, ProductPatch
 
-app = FastAPI(title="CommercePilot API", version="1.0.0")
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    seed_demo()
+    yield
+
+app = FastAPI(title="CommercePilot API", version="1.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
-Base.metadata.create_all(bind=engine)
+app.include_router(admin_router)
+app.include_router(billing_router)
+app.include_router(catalog_router)
 
 class RegisterIn(BaseModel):
     email: EmailStr
@@ -22,45 +33,15 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
-class ProductIn(BaseModel):
-    sku: str = Field(min_length=1, max_length=100)
-    title: str = Field(min_length=2, max_length=240)
-    description: str = Field(default="", max_length=10000)
-    price: float = Field(gt=0, allow_inf_nan=False)
-    cost: float = Field(default=0, ge=0, allow_inf_nan=False)
-    currency: str = Field(default="USD", min_length=3, max_length=3, pattern="^[A-Za-z]{3}$")
-    quantity: int = Field(default=0, ge=0)
-    status: str = Field(default="draft", pattern="^(draft|active)$")
-
-class ProductPatch(BaseModel):
-    sku: str | None = Field(default=None, min_length=1, max_length=100)
-    title: str | None = Field(default=None, min_length=2, max_length=240)
-    description: str | None = Field(default=None, max_length=10000)
-    price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    cost: float | None = Field(default=None, ge=0, allow_inf_nan=False)
-    currency: str | None = Field(default=None, min_length=3, max_length=3, pattern="^[A-Za-z]{3}$")
-    quantity: int | None = Field(default=None, ge=0)
-    status: str | None = Field(default=None, pattern="^(draft|active|archived)$")
-
-    def changes(self):
-        return self.model_dump(exclude_unset=True, exclude_none=True)
-
-def active_listing_count(db: Session, user_id: int) -> int:
-    return db.scalar(
-        select(func.count(Product.id)).where(Product.user_id == user_id, Product.status == "active")
-    ) or 0
-
-def subscription_for(db: Session, user_id: int):
-    sub = db.scalar(select(Subscription).where(Subscription.user_id == user_id).order_by(Subscription.id.desc()))
-    if not sub:
-        sub = Subscription(user_id=user_id, plan_key="free", status="active")
-        db.add(sub); db.commit(); db.refresh(sub)
-    if sub.status not in ("active", "trialing"):
-        return {"plan_key":"free", "status":"expired"}
-    if sub.current_period_end and sub.current_period_end < datetime.now(timezone.utc):
-        sub.status = "expired"; db.commit()
-        return {"plan_key":"free", "status":"expired"}
-    return {"plan_key":sub.plan_key, "status":sub.status, "period_end":sub.current_period_end}
+def subscription_for(db: Session, user: User):
+    sub, plan_key, status = subscription_state(db, user)
+    return {
+        "plan_key": plan_key,
+        "status": status,
+        "period_start": sub.current_period_start if sub else None,
+        "period_end": sub.current_period_end if sub else None,
+        "cancel_at_period_end": sub.cancel_at_period_end if sub else False,
+    }
 
 def seed_demo():
     if os.getenv("APP_ENV", "development").lower() != "development":
@@ -81,15 +62,19 @@ def seed_demo():
         db.commit()
     finally:
         db.close()
-seed_demo()
 
 @app.get("/health")
 def health():
     return {"status":"ok","service":"CommercePilot API","environment":os.getenv("APP_ENV", "development")}
 
 @app.get("/api/plans")
-def plans():
-    return PLANS
+def plans(db: Session = Depends(get_db)):
+    return plan_catalogue(
+        db,
+        settings.stripe_secret_key,
+        settings.stripe_webhook_secret,
+        settings.stripe_price_ids,
+    )
 
 @app.post("/api/auth/register", status_code=201)
 def register(payload: RegisterIn, db: Session = Depends(get_db)):
@@ -97,8 +82,11 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, "Email already registered")
     user = User(email=email, full_name=payload.full_name, password_hash=hash_password(payload.password))
-    db.add(user); db.commit(); db.refresh(user)
-    db.add(Subscription(user_id=user.id, plan_key="free", status="active")); db.commit()
+    db.add(user)
+    db.flush()
+    db.add(Subscription(user_id=user.id, plan_key="free", status="active"))
+    db.commit()
+    db.refresh(user)
     return {"message":"Account created. Email verification must be configured before production login policy.","user_id":user.id}
 
 @app.post("/api/auth/login")
@@ -114,11 +102,11 @@ def me(user: User = Depends(current_user)):
 
 @app.get("/api/dashboard")
 def dashboard(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    sub = subscription_for(db, user.id)
-    products = db.scalar(select(func.count(Product.id)).where(Product.user_id == user.id, Product.status != "archived")) or 0
+    sub = subscription_for(db, user)
+    products = active_listing_count(db, user.id)
     stores = db.scalar(select(func.count(ConnectedStore.id)).where(ConnectedStore.user_id == user.id)) or 0
     orders = db.scalar(select(func.count(Order.id)).where(Order.user_id == user.id)) or 0
-    return {"user":{"name":user.full_name},"subscription":sub,"metrics":{"active_products":products,"connected_stores":stores,"orders":orders},"notice":"Live metrics from CommercePilot database. Marketplace data appears after official connections are implemented."}
+    return {"user":{"name":user.full_name,"role":user.role},"subscription":sub,"metrics":{"active_products":products,"connected_stores":stores,"orders":orders},"notice":"Live metrics from CommercePilot database. Marketplace data appears after official connections are implemented."}
 
 @app.get("/api/products")
 def list_products(user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -127,15 +115,13 @@ def list_products(user: User = Depends(current_user), db: Session = Depends(get_
 
 @app.post("/api/products", status_code=201)
 def create_product(payload: ProductIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    sub = subscription_for(db, user.id)
-    plan_key = sub.get("plan_key","free")
-    limit = PLANS.get(plan_key, PLANS["free"])["listing_limit"]
-    if plan_key == "free":
-        count = db.scalar(select(func.count(Product.id)).where(Product.user_id == user.id)) or 0
-    else:
-        count = active_listing_count(db, user.id)
-    if (plan_key == "free" and count >= limit) or (payload.status == "active" and count >= limit):
-        raise HTTPException(402, f"Listing limit reached ({limit}). Upgrade your monthly plan.")
+    sub = subscription_for(db, user)
+    plan = plan_for(db, sub["plan_key"])
+    count = total_product_count(db, user.id) if plan.plan_key == "free" else active_listing_count(db, user.id)
+    if (plan.plan_key == "free" and count >= plan.listing_limit) or (
+        payload.status == "active" and count >= plan.listing_limit
+    ):
+        raise HTTPException(402, f"Listing limit reached ({plan.listing_limit}). Upgrade your monthly plan.")
     if db.scalar(select(Product).where(Product.user_id == user.id, Product.sku == payload.sku)):
         raise HTTPException(409, "SKU already exists in your account")
     p = Product(user_id=user.id, **payload.model_dump())
@@ -158,10 +144,10 @@ def update_product(product_id: int, payload: ProductPatch, user: User = Depends(
     ):
         raise HTTPException(409, "SKU already exists in your account")
     if changes.get("status") == "active" and p.status != "active":
-        sub = subscription_for(db, user.id)
-        limit = PLANS.get(sub.get("plan_key", "free"), PLANS["free"])["listing_limit"]
-        if active_listing_count(db, user.id) >= limit:
-            raise HTTPException(402, f"Listing limit reached ({limit}). Upgrade your monthly plan.")
+        sub = subscription_for(db, user)
+        plan = plan_for(db, sub["plan_key"])
+        if active_listing_count(db, user.id) >= plan.listing_limit:
+            raise HTTPException(402, f"Listing limit reached ({plan.listing_limit}). Upgrade your monthly plan.")
     for key, value in changes.items():
         setattr(p, key, value)
     db.commit()
@@ -176,7 +162,10 @@ def archive_product(product_id: int, user: User = Depends(current_user), db: Ses
 
 @app.get("/api/subscription")
 def current_subscription(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return subscription_for(db, user.id)
+    subscription = subscription_for(db, user)
+    plan = plan_for(db, subscription["plan_key"])
+    used = total_product_count(db, user.id) if plan.plan_key == "free" else active_listing_count(db, user.id)
+    return {**subscription, "usage": {"used": used, "limit": plan.listing_limit}}
 
 @app.get("/api/stores")
 def stores(user: User = Depends(current_user), db: Session = Depends(get_db)):

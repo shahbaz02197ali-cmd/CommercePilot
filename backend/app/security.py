@@ -59,3 +59,8 @@ def current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer), db
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="Account unavailable")
     return user
+
+def current_admin(user: User = Depends(current_user)) -> User:
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Administrator access required")
+    return user

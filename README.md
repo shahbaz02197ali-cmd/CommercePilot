@@ -100,3 +100,63 @@ The Blueprint requests free-tier resources where available. Free database plans 
 Seller account authentication, product catalogue, listing limits, stores overview, customers, manual orders, stock adjustments, suppliers, campaign drafts, automation definitions and support tickets have database-backed API routes and workspace screens. Automated campaign delivery, automation execution, AI provider calls, payment checkout/webhooks and marketplace OAuth/sync are not enabled until their provider accounts, credentials and production verification are completed. The UI labels these features as pending rather than pretending they are connected.
 
 A GitHub Actions workflow is included at `.github/workflows/ci.yml` for backend syntax checks and a frontend production build. A successful workflow run must be confirmed in the repository's Actions tab before considering the build verified.
+
+## Stage 3 SaaS administration
+
+The backend now includes Alembic migrations, database-backed plan entitlements, role-protected admin APIs, Stripe-compatible checkout/webhook architecture, billing history, and tenant-scoped CSV product import/export.
+
+### Database migrations
+
+```bash
+cd backend
+alembic upgrade head
+alembic current
+alembic revision --autogenerate -m "describe schema change"
+```
+
+The initial migration creates missing Stage 3 tables and preserves existing users, products and subscriptions. It adds missing subscription columns rather than deleting data. Do not run `alembic downgrade` on data in production; the initial migration intentionally rejects downgrade operations.
+
+### Environment configuration
+
+Required for production:
+
+- `APP_ENV=production`
+- `DATABASE_URL=postgresql+psycopg://...`
+- `SECRET_KEY=<at-least-32-random-characters>`
+- `CORS_ORIGINS=https://your-frontend.example`
+- `FRONTEND_URL=https://your-frontend.example`
+
+Stripe architecture variables (payments remain inactive until configured):
+
+- `STRIPE_SECRET_KEY=sk_test_...` or `sk_live_...`
+- `STRIPE_WEBHOOK_SECRET=whsec_...`
+- `STRIPE_SUCCESS_URL=https://your-frontend.example/plans?checkout=success&session_id={CHECKOUT_SESSION_ID}`
+- `STRIPE_CANCEL_URL=https://your-frontend.example/plans?checkout=cancelled`
+- `STRIPE_PRICE_STARTER=price_...`
+- `STRIPE_PRICE_GROWTH=price_...`
+- `STRIPE_PRICE_PROFESSIONAL=price_...`
+- `STRIPE_PRICE_BUSINESS=price_...`
+- `STRIPE_PRICE_ENTERPRISE=price_...`
+
+Create each paid plan in Stripe test mode first, configure the prices above and register `https://your-api.example/api/webhooks/stripe` as a webhook endpoint for subscription and invoice events. Live checkout is disabled until valid test/live credentials and matching price IDs are configured; no payment is processed by the UI itself.
+
+### Administrator setup
+
+Create the account through `/signup`, then assign the `admin` role through the server environment:
+
+```bash
+cd backend
+python -m app.admin_cli seller@example.com admin
+```
+
+The CLI requires an existing account. The seller role is restored with `python -m app.admin_cli seller@example.com seller`. Admin APIs require a signed-in account with `role=admin`.
+
+### CSV product import/export
+
+Open **Products > CSV Import & Export**.
+
+Required CSV columns: `sku,title,price`. Supported optional columns: `description,cost,currency,quantity,status`. The maximum CSV size is 2 MB and 500 rows. Preview validates every row, rejects duplicates and listing-limit violations, then import commits valid rows only after confirmation. Export includes only products owned by the signed-in tenant and makes spreadsheet formula values non-executable.
+
+### Stripe and subscription status
+
+Checkout sessions require an `Idempotency-Key` header. Signed webhook events are timestamp checked, ignored when duplicated, and synchronize subscriptions and billing invoices only after plan/customer metadata or a provider subscription can be linked safely. Provider subscription cancellation is scheduled at period end rather than removing access immediately.

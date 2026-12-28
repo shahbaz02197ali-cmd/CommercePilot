@@ -17,5 +17,17 @@ class Settings:
     cors_origins = [x.strip() if x.strip().startswith(("http://", "https://")) else "https://" + x.strip() for x in raw_origins.split(",") if x.strip()]
     demo_email = os.getenv("DEMO_EMAIL", "demo@commercepilot.local")
     demo_password = os.getenv("DEMO_PASSWORD", "DemoPass123!")
+    frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+    stripe_secret_key = os.getenv("STRIPE_SECRET_KEY", "")
+    stripe_webhook_secret = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+    stripe_success_url = os.getenv(
+        "STRIPE_SUCCESS_URL",
+        frontend_url + "/plans?checkout=success&session_id={CHECKOUT_SESSION_ID}",
+    )
+    stripe_cancel_url = os.getenv("STRIPE_CANCEL_URL", frontend_url + "/plans?checkout=cancelled")
+    stripe_price_ids = {
+        plan: os.getenv(f"STRIPE_PRICE_{plan.upper()}", "")
+        for plan in ("starter", "growth", "professional", "business", "enterprise")
+    }
 
 settings = Settings()
