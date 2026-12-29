@@ -19,18 +19,19 @@ jobs:
         working-directory: backend
         env:
           APP_ENV: test
-          DATABASE_URL: sqlite://
+          DATABASE_URL: sqlite:///./.ci-commercepilot.db
           SECRET_KEY: test
       - run: python -m alembic check
         working-directory: backend
         env:
           APP_ENV: test
-          DATABASE_URL: sqlite://
+          DATABASE_URL: sqlite:///./.ci-commercepilot.db
           SECRET_KEY: test
       - run: python -m unittest discover -s tests -v
         working-directory: backend
         env:
           APP_ENV: test
+          DATABASE_URL: sqlite:///./.ci-commercepilot.db
           SECRET_KEY: test
   frontend-build:
     runs-on: ubuntu-latest
