@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 from starlette.requests import Request
 
 from app.database import Base
-from app.main import LoginIn, MfaLoginIn, _consume_recovery_code, login, mfa_verify_login
+from app.main import LoginIn, MfaLoginIn, MfaSetupIn, _consume_recovery_code, login, mfa_setup, mfa_verify_login
 from app.mfa import (
     create_recovery_codes,
     decrypt_secret,
