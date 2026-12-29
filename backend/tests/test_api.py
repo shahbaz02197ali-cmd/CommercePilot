@@ -20,7 +20,7 @@ from app.admin import (
 from app.billing import verify_stripe_signature
 from app.catalog import export_products, import_products, validate_csv_for_user
 from app.database import Base
-from app.main import (ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, archive_product, create_product, reset_password, update_product, ResetPasswordIn)
+from app.main import (ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, archive_product, create_product, reset_password, update_product, ResetPasswordIn, health)
 from app.models import AccountToken, LoginAttempt, Product, Subscription, SubscriptionPlan, User
 from app.security import current_admin, create_token, decode_token, hash_password, verify_password
 
@@ -111,6 +111,11 @@ class CommercePilotApiTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             update_product(product["id"], ProductPatch(title="Nope"), user=self.other_user, db=self.db)
         self.assertEqual(raised.exception.status_code, 404)
+
+    def test_health_check_confirms_database_connectivity(self):
+        result = health(db=self.db)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["database"], "connected")
 
     def test_password_hash_and_signed_token_round_trip(self):
         hashed = hash_password("unit-test-value")
