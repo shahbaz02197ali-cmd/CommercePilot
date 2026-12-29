@@ -126,6 +126,13 @@ Required for production:
 - `CORS_ORIGINS=https://your-frontend.example`
 - `FRONTEND_URL=https://your-frontend.example`
 
+Account email security delivery:
+- `SMTP_HOST`, `SMTP_PORT` (default 587), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`
+- `SMTP_USE_TLS=true` (default)
+- Configure these values as Render environment secrets; never commit credentials.
+- Verification and password-reset links expire after 30 minutes. Only SHA-256 token digests are stored; tokens are single-use.
+- Until SMTP is configured and tested, verification/reset emails cannot be delivered. The API does not expose raw tokens.
+
 Stripe architecture variables (payments remain inactive until configured):
 
 - `STRIPE_SECRET_KEY=sk_test_...` or `sk_live_...`
