@@ -513,10 +513,55 @@ def current_subscription(user: User = Depends(current_user), db: Session = Depen
     used = total_product_count(db, user.id) if plan.plan_key == "free" else active_listing_count(db, user.id)
     return {**subscription, "usage": {"used": used, "limit": plan.listing_limit}}
 
+class StoreIn(BaseModel):
+    platform: str = Field(min_length=2, max_length=40)
+    store_name: str = Field(min_length=2, max_length=160)
+
+class StorePatch(BaseModel):
+    store_name: str | None = Field(default=None, min_length=2, max_length=160)
+
+
 @app.get("/api/stores")
 def stores(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    rows = db.scalars(select(ConnectedStore).where(ConnectedStore.user_id == user.id)).all()
+    rows = db.scalars(select(ConnectedStore).where(ConnectedStore.user_id == user.id).order_by(ConnectedStore.id.desc())).all()
     return [{"id":s.id,"platform":s.platform,"store_name":s.store_name,"status":s.connection_status} for s in rows]
+
+
+@app.post("/api/stores", status_code=201)
+def create_store(payload: StoreIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    platform = payload.platform.strip().lower()
+    if platform not in {"amazon", "ebay", "shopify", "woocommerce", "etsy"}:
+        raise HTTPException(422, "Unsupported sales channel")
+    row = ConnectedStore(user_id=user.id, platform=platform, store_name=payload.store_name.strip(), connection_status="not_connected")
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "message": "Store record created. Complete OAuth setup before syncing."}
+
+
+@app.patch("/api/stores/{store_id}")
+def update_store(store_id: int, payload: StorePatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(ConnectedStore).where(ConnectedStore.id == store_id, ConnectedStore.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Store not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "Store name is required")
+    row.store_name = changes["store_name"].strip()
+    db.commit()
+    return {"id": row.id, "message": "Store record updated"}
+
+
+@app.delete("/api/stores/{store_id}")
+def delete_store(store_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(ConnectedStore).where(ConnectedStore.id == store_id, ConnectedStore.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Store not found")
+    if row.connection_status == "connected":
+        raise HTTPException(409, "Disconnect the marketplace before deleting this store")
+    db.delete(row)
+    db.commit()
+    return {"message": "Store record deleted"}
 
 
 class CustomerIn(BaseModel):
