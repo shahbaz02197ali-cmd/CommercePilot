@@ -223,5 +223,47 @@ class CommercePilotApiTests(unittest.TestCase):
             verify_stripe_signature(body, header, secret, now=timestamp + 301)
 
 
+    def test_token_rejects_future_issued_at_and_excessive_lifetime(self):
+        import time
+        from app import security
+        now = int(time.time())
+        def signed(claims):
+            header = security._b64(b'{"alg":"HS256","typ":"JWT"}')
+            payload = security._b64(json.dumps(claims, separators=(",", ":")).encode())
+            signing = f"{header}.{payload}".encode("ascii")
+            signature = security._b64(hmac.new(security.settings.secret_key.encode(), signing, hashlib.sha256).digest())
+            return f"{header}.{payload}.{signature}"
+        with self.assertRaises(HTTPException):
+            decode_token(signed({"sub": str(self.user.id), "iat": now + 120, "exp": now + 600}))
+        with self.assertRaises(HTTPException):
+            decode_token(signed({"sub": str(self.user.id), "iat": now, "exp": now + 13 * 3600}))
+
+    def test_token_rejects_invalid_claim_types_and_unsupported_headers(self):
+        import time
+        from app import security
+        now = int(time.time())
+        def signed(claims, header_data=None):
+            header = security._b64(json.dumps(header_data or {"alg": "HS256", "typ": "JWT"}).encode())
+            payload = security._b64(json.dumps(claims).encode())
+            signing = f"{header}.{payload}".encode("ascii")
+            signature = security._b64(hmac.new(security.settings.secret_key.encode(), signing, hashlib.sha256).digest())
+            return f"{header}.{payload}.{signature}"
+        invalid_claims = [
+            {"sub": str(self.user.id), "iat": now, "exp": str(now + 600)},
+            {"sub": "0", "iat": now, "exp": now + 600},
+            {"sub": str(self.user.id), "iat": True, "exp": now + 600},
+        ]
+        for claims in invalid_claims:
+            with self.subTest(claims=claims), self.assertRaises(HTTPException):
+                decode_token(signed(claims))
+        with self.assertRaises(HTTPException):
+            decode_token(signed({"sub": str(self.user.id), "iat": now, "exp": now + 600}, {"alg": "none", "typ": "JWT"}))
+
+    def test_password_hash_parser_rejects_malformed_and_noncanonical_values(self):
+        self.assertFalse(verify_password("anything", "not-a-valid-hash"))
+        self.assertFalse(verify_password("anything", "!!!!$!!!!"))
+        self.assertFalse(verify_password("anything", "YQ==$Yg=="))
+
+
 if __name__ == "__main__":
     unittest.main()
