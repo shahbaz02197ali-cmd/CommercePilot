@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import os
 import hashlib
+import hmac
 import secrets
 import smtplib
 from datetime import datetime, timedelta, timezone
@@ -13,7 +14,7 @@ from .database import get_db, SessionLocal
 from .models import User, AccountToken, Product, Subscription, ConnectedStore, Order, Customer, InventoryMovement, Supplier, Automation, EmailCampaign, SupportTicket, LoginAttempt, MfaConfig, MfaRecoveryCode, MfaChallenge
 from .security import hash_password, verify_password, create_token, current_user
 from .config import settings
-from .email import send_account_link
+from .email import send_account_link, send_marketing_campaign
 from .plans import active_listing_count, current_subscription as subscription_state, plan_catalogue, plan_for, total_product_count
 from .admin import router as admin_router
 from .billing import router as billing_router
@@ -800,6 +801,62 @@ def delete_automation(automation_id: int, user: User = Depends(current_user), db
     db.delete(row)
     db.commit()
     return {"message": "Automation deleted"}
+
+def _marketing_unsubscribe_token(user_id: int, customer_id: int) -> str:
+    message = f"marketing-unsubscribe:{user_id}:{customer_id}".encode("utf-8")
+    return hmac.new(settings.secret_key.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+@app.get("/api/marketing/unsubscribe/{customer_id}")
+def unsubscribe_marketing(customer_id: int, user_id: int, token: str, db: Session = Depends(get_db)):
+    expected = _marketing_unsubscribe_token(user_id, customer_id)
+    if not hmac.compare_digest(expected, token):
+        raise HTTPException(400, "Unsubscribe link is invalid")
+    customer = db.scalar(select(Customer).where(Customer.id == customer_id, Customer.user_id == user_id))
+    if not customer:
+        raise HTTPException(404, "Customer not found")
+    customer.marketing_consent = False
+    db.commit()
+    return {"message": "You have been unsubscribed from marketing emails."}
+
+
+@app.post("/api/campaigns/{campaign_id}/send")
+def send_campaign(campaign_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    campaign = db.scalar(select(EmailCampaign).where(
+        EmailCampaign.id == campaign_id, EmailCampaign.user_id == user.id
+    ))
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    if campaign.status != "draft":
+        raise HTTPException(409, "Only draft campaigns can be sent")
+    if not campaign.subject.strip() or not campaign.body_html.strip():
+        raise HTTPException(422, "Campaign subject and message are required")
+    customers = db.scalars(select(Customer).where(
+        Customer.user_id == user.id,
+        Customer.marketing_consent.is_(True),
+        Customer.email.is_not(None),
+        Customer.email != "",
+    ).order_by(Customer.id).limit(500)).all()
+    if not customers:
+        raise HTTPException(409, "No customers have opted in to marketing emails")
+    recipients = []
+    for customer in customers:
+        token = _marketing_unsubscribe_token(user.id, customer.id)
+        unsubscribe_url = (
+            f"{settings.public_api_url}/api/marketing/unsubscribe/{customer.id}"
+            f"?user_id={user.id}&token={token}"
+        )
+        recipients.append((customer.email, unsubscribe_url))
+    try:
+        sent_count = send_marketing_campaign(recipients, campaign.subject, campaign.body_html)
+    except (OSError, smtplib.SMTPException) as exc:
+        campaign.status = "send_failed"
+        db.commit()
+        raise HTTPException(502, "Email delivery failed. Check SMTP configuration before retrying.") from exc
+    campaign.status = "sent"
+    db.commit()
+    return {"id": campaign.id, "status": campaign.status, "sent_count": sent_count}
+
 
 @app.get("/api/campaigns")
 def list_campaigns(user: User = Depends(current_user), db: Session = Depends(get_db)):
