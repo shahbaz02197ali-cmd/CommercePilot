@@ -78,7 +78,7 @@ These integrations require developer accounts, credentials, review/approval wher
 - Production startup rejects a missing/default or shorter-than-32-character `SECRET_KEY`.
 - Use HTTPS and managed secrets.
 - Use PostgreSQL, migrations, backups and monitoring.
-- Add rate limiting, MFA, email verification and password reset.
+- Login rate limiting, TOTP MFA, email verification and password-reset flows are implemented; configure and test SMTP before enforcing email verification in production.
 - Encrypt marketplace OAuth tokens at rest and request minimum scopes.
 - Verify all payment webhooks and transaction confirmations server-side.
 - Add tenant-isolation tests and a security review.
