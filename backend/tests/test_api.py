@@ -20,8 +20,8 @@ from app.admin import (
 from app.billing import verify_stripe_signature
 from app.catalog import export_products, import_products, validate_csv_for_user
 from app.database import Base
-from app.main import ProductIn, ProductPatch, _login_rate_limited, archive_product, create_product, update_product
-from app.models import LoginAttempt, Product, Subscription, SubscriptionPlan, User
+from app.main import (ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, archive_product, create_product, reset_password, update_product, ResetPasswordIn)
+from app.models import AccountToken, LoginAttempt, Product, Subscription, SubscriptionPlan, User
 from app.security import current_admin, create_token, decode_token, hash_password, verify_password
 
 
@@ -299,6 +299,38 @@ class CommercePilotApiTests(unittest.TestCase):
             ))
         self.db.commit()
         self.assertFalse(_login_rate_limited(self.db, "target@example.com", "203.0.113.8", now))
+
+
+    def test_account_tokens_are_hashed_single_use_and_purpose_scoped(self):
+        raw = _issue_account_token(self.db, self.user, "verify_email")
+        stored = self.db.scalar(select(AccountToken).where(AccountToken.user_id == self.user.id))
+        self.assertNotEqual(stored.token_hash, raw)
+        self.assertEqual(len(stored.token_hash), 64)
+        self.assertIsNotNone(_consume_account_token(self.db, raw, "verify_email"))
+        self.db.commit()
+        self.assertIsNone(_consume_account_token(self.db, raw, "verify_email"))
+        self.assertIsNone(_consume_account_token(self.db, raw, "password_reset"))
+
+    def test_password_reset_changes_password_and_consumes_token(self):
+        raw = _issue_account_token(self.db, self.user, "password_reset")
+        result = reset_password(
+            ResetPasswordIn(token=raw, new_password="NewStrongPassword123"),
+            db=self.db,
+        )
+        self.assertIn("Password updated", result["message"])
+        self.assertTrue(verify_password("NewStrongPassword123", self.user.password_hash))
+        with self.assertRaises(HTTPException) as raised:
+            reset_password(
+                ResetPasswordIn(token=raw, new_password="AnotherStrongPassword123"),
+                db=self.db,
+            )
+        self.assertEqual(raised.exception.status_code, 400)
+
+    def test_account_token_issue_invalidates_previous_token_of_same_purpose(self):
+        first = _issue_account_token(self.db, self.user, "verify_email")
+        second = _issue_account_token(self.db, self.user, "verify_email")
+        self.assertIsNone(_consume_account_token(self.db, first, "verify_email"))
+        self.assertIsNotNone(_consume_account_token(self.db, second, "verify_email"))
 
 
 if __name__ == "__main__":
