@@ -28,7 +28,6 @@ def upgrade() -> None:
             sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("used_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-            sa.UniqueConstraint("token_hash", name="uq_account_tokens_token_hash"),
         )
     indexes = {item["name"] for item in inspect(bind).get_indexes("account_tokens")}
     for name, column in (
@@ -38,7 +37,7 @@ def upgrade() -> None:
         ("ix_account_tokens_expires_at", "expires_at"),
     ):
         if name not in indexes:
-            op.create_index(name, "account_tokens", [column])
+            op.create_index(name, "account_tokens", [column], unique=(name == "ix_account_tokens_token_hash"))
 
 
 def downgrade() -> None:
