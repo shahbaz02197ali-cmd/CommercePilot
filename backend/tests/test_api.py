@@ -422,8 +422,9 @@ class CommercePilotApiTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             update_supplier(supplier.id, SupplierPatch(name="Wrong tenant"), user=self.other_user, db=self.db)
         self.assertEqual(raised.exception.status_code, 404)
-        update_supplier(supplier.id, SupplierPatch(name="Updated Supplier"), user=self.user, db=self.db)
+        update_supplier(supplier.id, SupplierPatch(name="Updated Supplier", email=None), user=self.user, db=self.db)
         self.assertEqual(self.db.get(Supplier, supplier.id).name, "Updated Supplier")
+        self.assertEqual(self.db.get(Supplier, supplier.id).email, "")
         delete_supplier(supplier.id, user=self.user, db=self.db)
         self.assertIsNone(self.db.get(Supplier, supplier.id))
 
