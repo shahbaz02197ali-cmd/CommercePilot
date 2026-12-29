@@ -15,6 +15,7 @@ from .models import User, AccountToken, Product, Subscription, ConnectedStore, O
 from .security import hash_password, verify_password, create_token, current_user
 from .config import settings
 from .email import send_account_link, send_marketing_campaign
+from .ai import AIProviderError, generate_text
 from .plans import active_listing_count, current_subscription as subscription_state, plan_catalogue, plan_for, total_product_count
 from .admin import router as admin_router
 from .billing import router as billing_router
@@ -155,6 +156,53 @@ def marketplace_integrations(user: User = Depends(current_user), db: Session = D
             "next_step": note,
         })
     return {"providers": results, "token_storage": "AES-GCM encrypted at rest"}
+
+
+@app.get("/api/ai/status")
+def ai_status(user: User = Depends(current_user)):
+    return {
+        "provider": "Google Gemini",
+        "configured": bool(settings.gemini_api_key),
+        "model": settings.gemini_model,
+        "note": "Provider quota and pricing depend on your Google AI Studio account and current terms.",
+    }
+
+
+@app.post("/api/ai/product-description")
+def ai_product_description(payload: AIProductDescriptionIn, user: User = Depends(current_user)):
+    features = "; ".join(item.strip()[:180] for item in payload.features if item.strip())
+    prompt = (
+        "Write an original, accurate e-commerce product description. Do not invent certifications, "
+        "materials, performance claims, warranties, or specifications. Use only the supplied facts. "
+        "Return a concise title, a readable paragraph, and 4 to 6 factual bullet points.\n"
+        f"Product: {payload.title}\nCategory: {payload.category}\n"
+        f"Known features: {features or 'Not supplied'}\nTone: {payload.tone}"
+    )
+    try:
+        return {"description": generate_text(prompt, 700), "provider": "gemini"}
+    except AIProviderError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.post("/api/ai/chat")
+def ai_product_chat(payload: AIChatIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    products = db.scalars(select(Product).where(Product.user_id == user.id).order_by(Product.updated_at.desc()).limit(30)).all()
+    catalogue = [
+        {"title": item.title, "description": item.description[:500], "price": item.price,
+         "currency": item.currency, "quantity": item.quantity, "status": item.status}
+        for item in products
+    ]
+    prompt = (
+        "You are CommercePilot's seller product assistant. Answer using the seller catalogue below. "
+        "Do not claim stock, price, shipping, or policy details that are not present. If the catalogue "
+        "does not contain the answer, say what information is missing. Do not reveal other users' data.\n"
+        f"Seller catalogue JSON: {json.dumps(catalogue, ensure_ascii=False)}\n"
+        f"Customer question: {payload.message}"
+    )
+    try:
+        return {"reply": generate_text(prompt, 700), "provider": "gemini"}
+    except AIProviderError as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 @app.get("/health")
@@ -671,6 +719,17 @@ class CampaignPatch(BaseModel):
     subject: str | None = None
     body_html: str | None = None
     status: str | None = None
+
+class AIProductDescriptionIn(BaseModel):
+    title: str = Field(min_length=2, max_length=240)
+    category: str = Field(default="", max_length=120)
+    features: list[str] = Field(default_factory=list, max_length=20)
+    tone: str = Field(default="clear and persuasive", max_length=80)
+
+
+class AIChatIn(BaseModel):
+    message: str = Field(min_length=2, max_length=2000)
+
 
 class TicketIn(BaseModel):
     customer_email: str = ""
