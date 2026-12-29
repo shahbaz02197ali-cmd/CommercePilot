@@ -1,5 +1,8 @@
 from contextlib import asynccontextmanager
 import os
+import hashlib
+import secrets
+import smtplib
 from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,9 +10,10 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func
 from .database import get_db, SessionLocal
-from .models import User, Product, Subscription, ConnectedStore, Order, Customer, InventoryMovement, Supplier, Automation, EmailCampaign, SupportTicket, LoginAttempt
+from .models import User, AccountToken, Product, Subscription, ConnectedStore, Order, Customer, InventoryMovement, Supplier, Automation, EmailCampaign, SupportTicket, LoginAttempt
 from .security import hash_password, verify_password, create_token, current_user
 from .config import settings
+from .email import send_account_link
 from .plans import active_listing_count, current_subscription as subscription_state, plan_catalogue, plan_for, total_product_count
 from .admin import router as admin_router
 from .billing import router as billing_router
@@ -34,6 +38,56 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
+class EmailTokenIn(BaseModel):
+    token: str = Field(min_length=20, max_length=256)
+
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
+
+class ResetPasswordIn(BaseModel):
+    token: str = Field(min_length=20, max_length=256)
+    new_password: str = Field(min_length=10, max_length=128)
+
+
+ACCOUNT_TOKEN_MINUTES = 30
+
+
+def _issue_account_token(db: Session, user: User, purpose: str) -> str:
+    now = datetime.now(timezone.utc)
+    db.query(AccountToken).filter(
+        AccountToken.user_id == user.id,
+        AccountToken.purpose == purpose,
+        AccountToken.used_at.is_(None),
+    ).update({AccountToken.used_at: now}, synchronize_session=False)
+    raw_token = secrets.token_urlsafe(32)
+    db.add(AccountToken(
+        user_id=user.id,
+        purpose=purpose,
+        token_hash=hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+        expires_at=now + timedelta(minutes=ACCOUNT_TOKEN_MINUTES),
+    ))
+    db.commit()
+    return raw_token
+
+
+def _consume_account_token(db: Session, raw_token: str, purpose: str):
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    row = db.scalar(select(AccountToken).where(
+        AccountToken.token_hash == token_hash,
+        AccountToken.purpose == purpose,
+        AccountToken.used_at.is_(None),
+    ))
+    if not row:
+        return None
+    expires_at = row.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= datetime.now(timezone.utc):
+        row.used_at = datetime.now(timezone.utc)
+        db.commit()
+        return None
+    row.used_at = datetime.now(timezone.utc)
+    return row
 def subscription_for(db: Session, user: User):
     sub, plan_key, status = subscription_state(db, user)
     return {
@@ -88,7 +142,18 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
     db.add(Subscription(user_id=user.id, plan_key="free", status="active"))
     db.commit()
     db.refresh(user)
-    return {"message":"Account created. Email verification must be configured before production login policy.","user_id":user.id}
+    raw_token = _issue_account_token(db, user, "verify_email")
+    verification_url = f"{settings.frontend_url}/verify-email?token={raw_token}"
+    try:
+        email_sent = send_account_link(user.email, "Verify your CommercePilot account", verification_url)
+    except (OSError, smtplib.SMTPException):
+        email_sent = False
+    return {
+        "message": "Account created. Check your email to verify your address." if email_sent
+                  else "Account created. Email delivery is not configured; verification email could not be sent.",
+        "user_id": user.id,
+        "verification_email_sent": email_sent,
+    }
 
 LOGIN_EMAIL_FAILURE_LIMIT = 5
 LOGIN_IP_FAILURE_LIMIT = 20
@@ -118,6 +183,83 @@ def _login_rate_limited(db: Session, email: str, ip_address: str, now=None) -> b
     ) or 0
     return ip_failures >= LOGIN_IP_FAILURE_LIMIT
 
+
+
+@app.post("/api/auth/verify-email")
+def verify_email(payload: EmailTokenIn, db: Session = Depends(get_db)):
+    token = _consume_account_token(db, payload.token, "verify_email")
+    if not token:
+        raise HTTPException(400, "Verification link is invalid or expired")
+    user = db.get(User, token.user_id)
+    if not user or not user.is_active:
+        db.rollback()
+        raise HTTPException(400, "Verification link is invalid or expired")
+    user.email_verified = True
+    db.commit()
+    return {"message": "Email address verified successfully"}
+
+
+@app.post("/api/auth/verification-email")
+def resend_verification_email(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.email_verified:
+        return {"message": "Email address is already verified"}
+    now = datetime.now(timezone.utc)
+    recent = db.scalar(select(AccountToken.id).where(
+        AccountToken.user_id == user.id,
+        AccountToken.purpose == "verify_email",
+        AccountToken.created_at >= now - timedelta(minutes=1),
+    ))
+    if recent:
+        raise HTTPException(429, "Please wait before requesting another verification email")
+    raw_token = _issue_account_token(db, user, "verify_email")
+    url = f"{settings.frontend_url}/verify-email?token={raw_token}"
+    try:
+        sent = send_account_link(user.email, "Verify your CommercePilot account", url)
+    except (OSError, smtplib.SMTPException):
+        sent = False
+    if not sent:
+        raise HTTPException(503, "Email delivery is not configured")
+    return {"message": "Verification email sent"}
+
+
+@app.post("/api/auth/forgot-password")
+def forgot_password(payload: ForgotPasswordIn, request: Request, db: Session = Depends(get_db)):
+    email = payload.email.lower()
+    user = db.scalar(select(User).where(User.email == email, User.is_active.is_(True)))
+    if user:
+        now = datetime.now(timezone.utc)
+        recent = db.scalar(select(AccountToken.id).where(
+            AccountToken.user_id == user.id,
+            AccountToken.purpose == "password_reset",
+            AccountToken.created_at >= now - timedelta(minutes=1),
+        ))
+        if not recent:
+            raw_token = _issue_account_token(db, user, "password_reset")
+            url = f"{settings.frontend_url}/reset-password?token={raw_token}"
+            try:
+                send_account_link(user.email, "Reset your CommercePilot password", url)
+            except (OSError, smtplib.SMTPException):
+                pass
+    return {"message": "If an account matches that email, password reset instructions will be sent."}
+
+
+@app.post("/api/auth/reset-password")
+def reset_password(payload: ResetPasswordIn, db: Session = Depends(get_db)):
+    token = _consume_account_token(db, payload.token, "password_reset")
+    if not token:
+        raise HTTPException(400, "Password reset link is invalid or expired")
+    user = db.get(User, token.user_id)
+    if not user or not user.is_active:
+        db.rollback()
+        raise HTTPException(400, "Password reset link is invalid or expired")
+    user.password_hash = hash_password(payload.new_password)
+    db.query(AccountToken).filter(
+        AccountToken.user_id == user.id,
+        AccountToken.purpose == "password_reset",
+        AccountToken.used_at.is_(None),
+    ).update({AccountToken.used_at: datetime.now(timezone.utc)}, synchronize_session=False)
+    db.commit()
+    return {"message": "Password updated. Please sign in with your new password."}
 
 @app.post("/api/auth/login")
 def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
