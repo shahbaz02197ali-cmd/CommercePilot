@@ -18,6 +18,7 @@ class Settings:
     demo_email = os.getenv("DEMO_EMAIL", "demo@commercepilot.local")
     demo_password = os.getenv("DEMO_PASSWORD", "DemoPass123!")
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+    public_api_url = os.getenv("PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
     stripe_secret_key = os.getenv("STRIPE_SECRET_KEY", "")
     stripe_webhook_secret = os.getenv("STRIPE_WEBHOOK_SECRET", "")
     stripe_success_url = os.getenv(
