@@ -8,7 +8,7 @@ from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
-from sqlalchemy import select, func
+from sqlalchemy import select, func, update
 from .database import get_db, SessionLocal
 from .models import User, AccountToken, Product, Subscription, ConnectedStore, Order, Customer, InventoryMovement, Supplier, Automation, EmailCampaign, SupportTicket, LoginAttempt, MfaConfig, MfaRecoveryCode, MfaChallenge
 from .security import hash_password, verify_password, create_token, current_user
@@ -284,15 +284,12 @@ def _mfa_code_valid(config: MfaConfig, code: str) -> bool:
 
 def _consume_recovery_code(db: Session, user_id: int, code: str) -> bool:
     digest = recovery_code_hash(code)
-    row = db.scalar(select(MfaRecoveryCode).where(
+    result = db.execute(update(MfaRecoveryCode).where(
         MfaRecoveryCode.user_id == user_id,
         MfaRecoveryCode.code_hash == digest,
         MfaRecoveryCode.used_at.is_(None),
-    ))
-    if not row:
-        return False
-    row.used_at = datetime.now(timezone.utc)
-    return True
+    ).values(used_at=datetime.now(timezone.utc)))
+    return result.rowcount == 1
 
 
 @app.get("/api/auth/mfa")
@@ -370,10 +367,22 @@ def mfa_verify_login(payload: MfaLoginIn, db: Session = Depends(get_db)):
     if not valid and config:
         valid = _consume_recovery_code(db, challenge.user_id, payload.code)
     if not valid:
-        challenge.attempts += 1
+        db.execute(update(MfaChallenge).where(
+            MfaChallenge.id == challenge.id,
+            MfaChallenge.used_at.is_(None),
+            MfaChallenge.attempts < 5,
+        ).values(attempts=MfaChallenge.attempts + 1))
         db.commit()
         raise HTTPException(401, "Authenticator or recovery code is invalid")
-    challenge.used_at = now
+    claimed = db.execute(update(MfaChallenge).where(
+        MfaChallenge.id == challenge.id,
+        MfaChallenge.used_at.is_(None),
+        MfaChallenge.expires_at > now,
+        MfaChallenge.attempts < 5,
+    ).values(used_at=now))
+    if claimed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(401, "Login challenge has already been used. Sign in again.")
     db.commit()
     user = db.get(User, challenge.user_id)
     if not user or not user.is_active:
