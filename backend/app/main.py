@@ -363,10 +363,22 @@ def mfa_verify_login(payload: MfaLoginIn, db: Session = Depends(get_db)):
         db.commit()
         raise HTTPException(401, "Login challenge expired. Sign in again.")
     config = db.scalar(select(MfaConfig).where(MfaConfig.user_id == challenge.user_id, MfaConfig.enabled.is_(True)))
+    if config and config.locked_until:
+        locked_until = config.locked_until.replace(tzinfo=timezone.utc) if config.locked_until.tzinfo is None else config.locked_until
+        if locked_until > now:
+            challenge.used_at = now
+            db.commit()
+            raise HTTPException(429, "MFA is temporarily locked after repeated failures. Try again later.")
+        config.failed_attempts = 0
+        config.locked_until = None
     valid = bool(config and _mfa_code_valid(config, payload.code))
     if not valid and config:
         valid = _consume_recovery_code(db, challenge.user_id, payload.code)
     if not valid:
+        if config:
+            config.failed_attempts += 1
+            if config.failed_attempts >= 10:
+                config.locked_until = now + timedelta(minutes=15)
         db.execute(update(MfaChallenge).where(
             MfaChallenge.id == challenge.id,
             MfaChallenge.used_at.is_(None),
@@ -374,6 +386,9 @@ def mfa_verify_login(payload: MfaLoginIn, db: Session = Depends(get_db)):
         ).values(attempts=MfaChallenge.attempts + 1))
         db.commit()
         raise HTTPException(401, "Authenticator or recovery code is invalid")
+    if config:
+        config.failed_attempts = 0
+        config.locked_until = None
     claimed = db.execute(update(MfaChallenge).where(
         MfaChallenge.id == challenge.id,
         MfaChallenge.used_at.is_(None),
