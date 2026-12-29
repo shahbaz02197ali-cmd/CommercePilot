@@ -1,5 +1,6 @@
 """SMTP delivery for account verification and password reset messages."""
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 from .config import settings
@@ -12,6 +13,10 @@ def send_account_link(recipient: str, subject: str, url: str) -> bool:
     )
     if not all(required):
         return False
+    if settings.app_env == "production" and not settings.smtp_use_tls:
+        raise RuntimeError("SMTP TLS is required in production")
+    if bool(settings.smtp_username) != bool(settings.smtp_password):
+        raise RuntimeError("SMTP username and password must both be configured")
 
     message = EmailMessage()
     message["Subject"] = subject
@@ -23,7 +28,7 @@ def send_account_link(recipient: str, subject: str, url: str) -> bool:
     )
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
         if settings.smtp_use_tls:
-            server.starttls()
+            server.starttls(context=ssl.create_default_context())
         if settings.smtp_username:
             server.login(settings.smtp_username, settings.smtp_password)
         server.send_message(message)
