@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import os
-from fastapi import FastAPI, Depends, HTTPException
+from datetime import datetime, timedelta, timezone
+from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
@@ -89,10 +90,37 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
     db.refresh(user)
     return {"message":"Account created. Email verification must be configured before production login policy.","user_id":user.id}
 
+LOGIN_FAILURE_LIMIT = 5
+LOGIN_FAILURE_WINDOW_MINUTES = 15
+
+
+def _login_rate_limited(db: Session, email: str, ip_address: str, now=None) -> bool:
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(minutes=LOGIN_FAILURE_WINDOW_MINUTES)
+    recent_failures = db.scalar(
+        select(func.count(LoginAttempt.id)).where(
+            LoginAttempt.succeeded.is_(False),
+            LoginAttempt.attempted_at >= cutoff,
+            (LoginAttempt.email == email) | (LoginAttempt.ip_address == ip_address),
+        )
+    ) or 0
+    return recent_failures >= LOGIN_FAILURE_LIMIT
+
+
 @app.post("/api/auth/login")
-def login(payload: LoginIn, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == payload.email.lower()))
+def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
+    email = payload.email.lower()
+    ip_address = request.client.host if request.client else "unknown"
+    now = datetime.now(timezone.utc)
+    if _login_rate_limited(db, email, ip_address, now):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed login attempts. Try again in 15 minutes.",
+            headers={"Retry-After": str(LOGIN_FAILURE_WINDOW_MINUTES * 60)},
+        )
+    user = db.scalar(select(User).where(User.email == email))
     if not user or not verify_password(payload.password, user.password_hash):
+        db.add(LoginAttempt(email=email, ip_address=ip_address, succeeded=False, attempted_at=now))
+        db.commit()
         raise HTTPException(401, "Incorrect email or password")
     return {"access_token":create_token(user.id), "token_type":"bearer", "user":{"id":user.id,"email":user.email,"full_name":user.full_name,"role":user.role}}
 
