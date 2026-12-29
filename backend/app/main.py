@@ -271,6 +271,10 @@ def reset_password(payload: ResetPasswordIn, db: Session = Depends(get_db)):
     return {"message": "Password updated. Please sign in with your new password."}
 
 
+class MfaSetupIn(BaseModel):
+    password: str = Field(min_length=10, max_length=128)
+
+
 class MfaCodeIn(BaseModel):
     code: str = Field(min_length=6, max_length=32)
 
@@ -307,7 +311,9 @@ def mfa_status(user: User = Depends(current_user), db: Session = Depends(get_db)
 
 
 @app.post("/api/auth/mfa/setup")
-def mfa_setup(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def mfa_setup(payload: MfaSetupIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(401, "Incorrect password")
     config = db.scalar(select(MfaConfig).where(MfaConfig.user_id == user.id))
     if config and config.enabled:
         raise HTTPException(409, "Two-factor authentication is already enabled")
