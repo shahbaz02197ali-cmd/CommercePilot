@@ -20,8 +20,8 @@ from app.admin import (
 from app.billing import verify_stripe_signature
 from app.catalog import export_products, import_products, validate_csv_for_user
 from app.database import Base
-from app.main import (ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, archive_product, create_product, reset_password, update_product, ResetPasswordIn, health)
-from app.models import AccountToken, LoginAttempt, Product, Subscription, SubscriptionPlan, User
+from app.main import (AutomationPatch, CampaignPatch, ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, archive_product, create_product, delete_automation, delete_campaign, reset_password, update_automation, update_campaign, update_product, ResetPasswordIn, health)
+from app.models import AccountToken, Automation, EmailCampaign, LoginAttempt, Product, Subscription, SubscriptionPlan, User
 from app.security import current_admin, create_token, decode_token, hash_password, verify_password
 
 
@@ -336,6 +336,37 @@ class CommercePilotApiTests(unittest.TestCase):
         second = _issue_account_token(self.db, self.user, "verify_email")
         self.assertIsNone(_consume_account_token(self.db, first, "verify_email"))
         self.assertIsNotNone(_consume_account_token(self.db, second, "verify_email"))
+
+    def test_automation_update_and_delete_are_owner_scoped(self):
+        row = Automation(user_id=self.user.id, name="Welcome", trigger_event="signup", action_type="notify", enabled=False, config_json="{}")
+        self.db.add(row)
+        self.db.commit()
+        with self.assertRaises(HTTPException) as raised:
+            update_automation(row.id, AutomationPatch(name="Changed"), user=self.other_user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 404)
+        update_automation(row.id, AutomationPatch(name="Updated"), user=self.user, db=self.db)
+        self.assertEqual(self.db.get(Automation, row.id).name, "Updated")
+        with self.assertRaises(HTTPException) as raised:
+            update_automation(row.id, AutomationPatch(enabled=True), user=self.user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 409)
+        delete_automation(row.id, user=self.user, db=self.db)
+        self.assertIsNone(self.db.get(Automation, row.id))
+
+    def test_campaign_update_and_delete_are_owner_scoped(self):
+        row = EmailCampaign(user_id=self.user.id, name="Launch", subject="Hello", body_html="Body", status="draft")
+        self.db.add(row)
+        self.db.commit()
+        with self.assertRaises(HTTPException) as raised:
+            update_campaign(row.id, CampaignPatch(subject="Changed"), user=self.other_user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 404)
+        update_campaign(row.id, CampaignPatch(subject="Updated", status="archived"), user=self.user, db=self.db)
+        self.assertEqual(self.db.get(EmailCampaign, row.id).subject, "Updated")
+        self.assertEqual(self.db.get(EmailCampaign, row.id).status, "archived")
+        with self.assertRaises(HTTPException) as raised:
+            update_campaign(row.id, CampaignPatch(status="sent"), user=self.user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 422)
+        delete_campaign(row.id, user=self.user, db=self.db)
+        self.assertIsNone(self.db.get(EmailCampaign, row.id))
 
 
 if __name__ == "__main__":
