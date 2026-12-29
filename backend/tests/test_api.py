@@ -19,9 +19,10 @@ from app.admin import (
     update_user,
 )
 from app.billing import verify_stripe_signature
+from app.ai import AIProviderError
 from app.catalog import export_products, import_products, validate_csv_for_user
 from app.database import Base
-from app.main import (AutomationPatch, CampaignPatch, CustomerPatch, OrderPatch, StoreIn, StorePatch, SupplierPatch, ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, _marketing_unsubscribe_token, archive_product, create_product, create_store, delete_store, delete_automation, delete_campaign, delete_customer, delete_order, delete_supplier, reset_password, send_campaign, unsubscribe_marketing, update_store, update_automation, update_campaign, update_customer, update_order, update_supplier, update_product, ResetPasswordIn, health)
+from app.main import (AIChatIn, AIProductDescriptionIn, AutomationPatch, CampaignPatch, CustomerPatch, OrderPatch, StoreIn, StorePatch, SupplierPatch, ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, _marketing_unsubscribe_token, ai_product_chat, ai_product_description, archive_product, create_product, create_store, delete_store, delete_automation, delete_campaign, delete_customer, delete_order, delete_supplier, reset_password, send_campaign, unsubscribe_marketing, update_store, update_automation, update_campaign, update_customer, update_order, update_supplier, update_product, ResetPasswordIn, health)
 from app.models import AccountToken, Automation, ConnectedStore, Customer, EmailCampaign, LoginAttempt, Order, Product, Supplier, Subscription, SubscriptionPlan, User
 from app.security import current_admin, create_token, decode_token, hash_password, verify_password
 
@@ -457,6 +458,27 @@ class CommercePilotApiTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             unsubscribe_marketing(customer.id, user_id=self.user.id, token="invalid", db=self.db)
         self.assertEqual(raised.exception.status_code, 400)
+
+    def test_ai_product_description_uses_provider_adapter(self):
+        with patch("app.main.generate_text", return_value="Generated description") as generate:
+            result = ai_product_description(
+                AIProductDescriptionIn(title="Wireless Headphones", features=["Bluetooth"]),
+                user=self.user,
+            )
+        self.assertEqual(result["description"], "Generated description")
+        self.assertIn("Wireless Headphones", generate.call_args.args[0])
+
+    def test_ai_chat_uses_only_current_sellers_catalogue(self):
+        own = Product(user_id=self.user.id, sku="OWN", title="Own Product", description="Own details", price=10, currency="USD", quantity=2)
+        other = Product(user_id=self.other_user.id, sku="OTHER", title="Private Product", description="Private details", price=20, currency="USD", quantity=1)
+        self.db.add_all([own, other])
+        self.db.commit()
+        with patch("app.main.generate_text", return_value="This is your product.") as generate:
+            result = ai_product_chat(AIChatIn(message="Tell me about my product"), user=self.user, db=self.db)
+        prompt = generate.call_args.args[0]
+        self.assertIn("Own Product", prompt)
+        self.assertNotIn("Private Product", prompt)
+        self.assertEqual(result["reply"], "This is your product.")
 
     def test_campaign_update_and_delete_are_owner_scoped(self):
         row = EmailCampaign(user_id=self.user.id, name="Launch", subject="Hello", body_html="Body", status="draft")
