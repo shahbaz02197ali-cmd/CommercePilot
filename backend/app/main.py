@@ -7,7 +7,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func
 from .database import get_db, SessionLocal
-from .models import User, Product, Subscription, ConnectedStore, Order, Customer, InventoryMovement, Supplier, Automation, EmailCampaign, SupportTicket
+from .models import User, Product, Subscription, ConnectedStore, Order, Customer, InventoryMovement, Supplier, Automation, EmailCampaign, SupportTicket, LoginAttempt
 from .security import hash_password, verify_password, create_token, current_user
 from .config import settings
 from .plans import active_listing_count, current_subscription as subscription_state, plan_catalogue, plan_for, total_product_count
