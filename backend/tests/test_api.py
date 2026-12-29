@@ -20,8 +20,8 @@ from app.admin import (
 from app.billing import verify_stripe_signature
 from app.catalog import export_products, import_products, validate_csv_for_user
 from app.database import Base
-from app.main import (AutomationPatch, CampaignPatch, CustomerPatch, OrderPatch, SupplierPatch, ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, archive_product, create_product, delete_automation, delete_campaign, delete_customer, delete_order, delete_supplier, reset_password, update_automation, update_campaign, update_customer, update_order, update_supplier, update_product, ResetPasswordIn, health)
-from app.models import AccountToken, Automation, Customer, EmailCampaign, LoginAttempt, Order, Product, Supplier, Subscription, SubscriptionPlan, User
+from app.main import (AutomationPatch, CampaignPatch, CustomerPatch, OrderPatch, StoreIn, StorePatch, SupplierPatch, ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, archive_product, create_product, create_store, delete_store, delete_automation, delete_campaign, delete_customer, delete_order, delete_supplier, reset_password, update_store, update_automation, update_campaign, update_customer, update_order, update_supplier, update_product, ResetPasswordIn, health)
+from app.models import AccountToken, Automation, ConnectedStore, Customer, EmailCampaign, LoginAttempt, Order, Product, Supplier, Subscription, SubscriptionPlan, User
 from app.security import current_admin, create_token, decode_token, hash_password, verify_password
 
 
@@ -351,6 +351,30 @@ class CommercePilotApiTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 409)
         delete_automation(row.id, user=self.user, db=self.db)
         self.assertIsNone(self.db.get(Automation, row.id))
+
+    def test_store_records_are_owner_scoped_and_never_fake_oauth_connection(self):
+        created = create_store(StoreIn(platform="Shopify", store_name="My Shopify"), user=self.user, db=self.db)
+        store = self.db.get(ConnectedStore, created["id"])
+        self.assertEqual(store.platform, "shopify")
+        self.assertEqual(store.connection_status, "not_connected")
+        with self.assertRaises(HTTPException) as raised:
+            update_store(store.id, StorePatch(store_name="Other tenant"), user=self.other_user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 404)
+        update_store(store.id, StorePatch(store_name="Renamed shop"), user=self.user, db=self.db)
+        self.assertEqual(self.db.get(ConnectedStore, store.id).store_name, "Renamed shop")
+        delete_store(store.id, user=self.user, db=self.db)
+        self.assertIsNone(self.db.get(ConnectedStore, store.id))
+
+    def test_store_rejects_unsupported_platform_and_protects_connected_store(self):
+        with self.assertRaises(HTTPException) as raised:
+            create_store(StoreIn(platform="unknown", store_name="Bad"), user=self.user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 422)
+        store = ConnectedStore(user_id=self.user.id, platform="shopify", store_name="Live", connection_status="connected")
+        self.db.add(store)
+        self.db.commit()
+        with self.assertRaises(HTTPException) as raised:
+            delete_store(store.id, user=self.user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 409)
 
     def test_customer_update_delete_and_order_history_protection(self):
         customer = Customer(user_id=self.user.id, name="Original", email="old@example.com")
