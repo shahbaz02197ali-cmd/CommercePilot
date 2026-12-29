@@ -14,9 +14,9 @@ def send_account_link(recipient: str, subject: str, url: str) -> bool:
     if not all(required):
         return False
     if settings.app_env == "production" and not settings.smtp_use_tls:
-        raise RuntimeError("SMTP TLS is required in production")
+        raise smtplib.SMTPException("SMTP TLS is required in production")
     if bool(settings.smtp_username) != bool(settings.smtp_password):
-        raise RuntimeError("SMTP username and password must both be configured")
+        raise smtplib.SMTPException("SMTP username and password must both be configured")
 
     message = EmailMessage()
     message["Subject"] = subject
