@@ -124,6 +124,39 @@ def seed_demo():
     finally:
         db.close()
 
+@app.get("/api/integrations/marketplaces")
+def marketplace_integrations(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Report provider app readiness without exposing any credential values."""
+    providers = [
+        ("amazon", "Amazon", ("AMAZON_LWA_CLIENT_ID", "AMAZON_LWA_CLIENT_SECRET", "AMAZON_REDIRECT_URI"),
+         "Amazon SP-API app credentials and seller authorization are required."),
+        ("ebay", "eBay", ("EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "EBAY_REDIRECT_URI"),
+         "eBay developer application credentials and seller consent are required."),
+        ("shopify", "Shopify", ("SHOPIFY_API_KEY", "SHOPIFY_API_SECRET"),
+         "A Shopify app and shop-specific OAuth approval are required."),
+        ("etsy", "Etsy", ("ETSY_CLIENT_ID", "ETSY_CLIENT_SECRET", "ETSY_REDIRECT_URI"),
+         "Etsy app credentials and seller authorization are required."),
+        ("woocommerce", "WooCommerce", (),
+         "Each store owner must provide its HTTPS store URL and REST API credentials."),
+    ]
+    results = []
+    for key, label, env_names, note in providers:
+        configured = bool(env_names) and all(os.getenv(name, "").strip() for name in env_names)
+        stores = db.scalars(select(ConnectedStore).where(
+            ConnectedStore.user_id == user.id, ConnectedStore.platform == key
+        )).all()
+        results.append({
+            "provider": key,
+            "name": label,
+            "app_configured": configured,
+            "connected_stores": sum(1 for store in stores if store.connection_status == "connected"),
+            "store_records": len(stores),
+            "status": "app_ready" if configured else "credentials_required",
+            "next_step": note,
+        })
+    return {"providers": results, "token_storage": "AES-GCM encrypted at rest"}
+
+
 @app.get("/health")
 def health(db: Session = Depends(get_db)):
     try:
