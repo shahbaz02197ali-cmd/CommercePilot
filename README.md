@@ -167,3 +167,10 @@ Required CSV columns: `sku,title,price`. Supported optional columns: `descriptio
 ### Stripe and subscription status
 
 Checkout sessions require an `Idempotency-Key` header. Signed webhook events are timestamp checked, ignored when duplicated, and synchronize subscriptions and billing invoices only after plan/customer metadata or a provider subscription can be linked safely. Provider subscription cancellation is scheduled at period end rather than removing access immediately.
+
+
+## Multi-factor authentication (MFA)
+
+TOTP-based two-factor authentication is available under **Dashboard > Security**. Users can enrol with an authenticator app using the displayed setup key, confirm a six-digit code, and receive ten one-time recovery codes. MFA-enabled accounts receive only a short-lived login challenge after password verification; a full bearer token is issued only after a valid TOTP or unused recovery code. Recovery codes are stored as SHA-256 digests and consumed atomically. TOTP secrets are AES-GCM encrypted at rest using a key derived from `SECRET_KEY`; rotating `SECRET_KEY` requires users to re-enrol MFA, so preserve the production secret securely.
+
+For production email, configure the SMTP environment variables listed above in the hosting provider's secret manager. SMTP credentials cannot be supplied by source code and must never be committed to Git. Before launch, send and receive test verification and password-reset messages using the chosen email provider.
