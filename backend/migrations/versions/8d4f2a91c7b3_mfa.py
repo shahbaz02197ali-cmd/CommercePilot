@@ -24,7 +24,6 @@ def upgrade():
             sa.Column("locked_until", sa.DateTime(timezone=True), nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-            sa.UniqueConstraint("user_id", name="uq_mfa_configs_user_id"),
         )
     inspector = sa.inspect(bind)
     if "ix_mfa_configs_user_id" not in {i["name"] for i in inspector.get_indexes("mfa_configs")}:
