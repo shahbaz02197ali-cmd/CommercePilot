@@ -18,6 +18,7 @@ class Settings:
     demo_email = os.getenv("DEMO_EMAIL", "demo@commercepilot.local")
     demo_password = os.getenv("DEMO_PASSWORD", "DemoPass123!")
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+    public_api_url = os.getenv("PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
     stripe_secret_key = os.getenv("STRIPE_SECRET_KEY", "")
     stripe_webhook_secret = os.getenv("STRIPE_WEBHOOK_SECRET", "")
     stripe_success_url = os.getenv(
@@ -29,5 +30,15 @@ class Settings:
         plan: os.getenv(f"STRIPE_PRICE_{plan.upper()}", "")
         for plan in ("starter", "growth", "professional", "business", "enterprise")
     }
+
+
+    smtp_host = os.getenv("SMTP_HOST", "")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_username = os.getenv("SMTP_USERNAME", "")
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+    smtp_from_email = os.getenv("SMTP_FROM_EMAIL", "")
+    smtp_use_tls = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+    gemini_api_key = os.getenv("GEMINI_API_KEY", "")
+    gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 settings = Settings()

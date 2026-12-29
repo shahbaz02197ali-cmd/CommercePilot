@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 type Data={user?:{name:string;role?:string};subscription?:{plan_key:string;status:string};metrics?:{active_products:number;connected_stores:number;orders:number};notice?:string};
-const nav=[["Overview","/dashboard"],["My Stores","/stores"],["Products","/products"],["CSV Import & Export","/products/import"],["Orders","/orders"],["Customers","/customers"],["Inventory","/inventory"],["Suppliers","/suppliers"],["Marketing","/marketing"],["Automations","/automations"],["Support","/support"],["Plans & Billing","/plans"]];
+const nav=[["Overview","/dashboard"],["My Stores","/stores"],["Products","/products"],["CSV Import & Export","/products/import"],["Orders","/orders"],["Customers","/customers"],["Inventory","/inventory"],["Suppliers","/suppliers"],["Marketing","/marketing"],["Automations","/automations"],["Support","/support"],["Plans & Billing","/plans"],["Security","/security"]];
 export default function Dashboard(){const [data,setData]=useState<Data|null>(null);const [error,setError]=useState("");const [loading,setLoading]=useState(true);
 useEffect(()=>{const token=localStorage.getItem("cp_token");if(!token){window.location.href="/login";return;}const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";fetch(base+"/api/dashboard",{headers:{Authorization:"Bearer "+token}}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.detail||"Session expired");setData(d);}).catch(e=>{setError(e.message);}).finally(()=>setLoading(false));},[]);
 function logout(){localStorage.removeItem("cp_token");localStorage.removeItem("cp_user");window.location.href="/";}

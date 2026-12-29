@@ -78,7 +78,7 @@ These integrations require developer accounts, credentials, review/approval wher
 - Production startup rejects a missing/default or shorter-than-32-character `SECRET_KEY`.
 - Use HTTPS and managed secrets.
 - Use PostgreSQL, migrations, backups and monitoring.
-- Add rate limiting, MFA, email verification and password reset.
+- Login rate limiting, TOTP MFA, email verification and password-reset flows are implemented; configure and test SMTP before enforcing email verification in production.
 - Encrypt marketplace OAuth tokens at rest and request minimum scopes.
 - Verify all payment webhooks and transaction confirmations server-side.
 - Add tenant-isolation tests and a security review.
@@ -126,6 +126,13 @@ Required for production:
 - `CORS_ORIGINS=https://your-frontend.example`
 - `FRONTEND_URL=https://your-frontend.example`
 
+Account email security delivery:
+- `SMTP_HOST`, `SMTP_PORT` (default 587), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`
+- `SMTP_USE_TLS=true` (default)
+- Configure these values as Render environment secrets; never commit credentials.
+- Verification and password-reset links expire after 30 minutes. Only SHA-256 token digests are stored; tokens are single-use.
+- Until SMTP is configured and tested, verification/reset emails cannot be delivered. The API does not expose raw tokens.
+
 Stripe architecture variables (payments remain inactive until configured):
 
 - `STRIPE_SECRET_KEY=sk_test_...` or `sk_live_...`
@@ -160,3 +167,10 @@ Required CSV columns: `sku,title,price`. Supported optional columns: `descriptio
 ### Stripe and subscription status
 
 Checkout sessions require an `Idempotency-Key` header. Signed webhook events are timestamp checked, ignored when duplicated, and synchronize subscriptions and billing invoices only after plan/customer metadata or a provider subscription can be linked safely. Provider subscription cancellation is scheduled at period end rather than removing access immediately.
+
+
+## Multi-factor authentication (MFA)
+
+TOTP-based two-factor authentication is available under **Dashboard > Security**. Users can enrol with an authenticator app using the displayed setup key, confirm a six-digit code, and receive ten one-time recovery codes. MFA-enabled accounts receive only a short-lived login challenge after password verification; a full bearer token is issued only after a valid TOTP or unused recovery code. Recovery codes are stored as SHA-256 digests and consumed atomically. TOTP secrets are AES-GCM encrypted at rest using a key derived from `SECRET_KEY`; rotating `SECRET_KEY` requires users to re-enrol MFA, so preserve the production secret securely.
+
+For production email, configure the SMTP environment variables listed above in the hosting provider's secret manager. SMTP credentials cannot be supplied by source code and must never be committed to Git. Before launch, send and receive test verification and password-reset messages using the chosen email provider.
