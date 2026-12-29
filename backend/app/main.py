@@ -609,7 +609,7 @@ class InventoryIn(BaseModel):
 
 class SupplierIn(BaseModel):
     name: str = Field(min_length=2, max_length=180)
-    email: str = ""
+    email: str | None = None
     country: str = ""
     notes: str = ""
 
@@ -740,7 +740,7 @@ def list_suppliers(user: User = Depends(current_user), db: Session = Depends(get
 
 @app.post("/api/suppliers", status_code=201)
 def create_supplier(payload: SupplierIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    row = Supplier(user_id=user.id, **payload.model_dump())
+    row = Supplier(user_id=user.id, **{**payload.model_dump(), "email": payload.email or ""})
     db.add(row); db.commit(); db.refresh(row)
     return {"id":row.id,"message":"Supplier saved"}
 
@@ -753,7 +753,7 @@ def update_supplier(supplier_id: int, payload: SupplierPatch, user: User = Depen
     if not changes:
         raise HTTPException(422, "At least one supplier field must be provided")
     for key, value in changes.items():
-        setattr(row, key, value)
+        setattr(row, key, (value or "") if key == "email" else value)
     db.commit()
     return {"id": row.id, "message": "Supplier updated"}
 
