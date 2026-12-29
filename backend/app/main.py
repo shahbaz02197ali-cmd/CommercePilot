@@ -90,20 +90,33 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
     db.refresh(user)
     return {"message":"Account created. Email verification must be configured before production login policy.","user_id":user.id}
 
-LOGIN_FAILURE_LIMIT = 5
+LOGIN_EMAIL_FAILURE_LIMIT = 5
+LOGIN_IP_FAILURE_LIMIT = 20
 LOGIN_FAILURE_WINDOW_MINUTES = 15
 
 
 def _login_rate_limited(db: Session, email: str, ip_address: str, now=None) -> bool:
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(minutes=LOGIN_FAILURE_WINDOW_MINUTES)
-    recent_failures = db.scalar(
+    recent_failures = LoginAttempt.attempted_at >= cutoff
+    failed_attempt = LoginAttempt.succeeded.is_(False)
+    email_failures = db.scalar(
         select(func.count(LoginAttempt.id)).where(
-            LoginAttempt.succeeded.is_(False),
-            LoginAttempt.attempted_at >= cutoff,
-            (LoginAttempt.email == email) | (LoginAttempt.ip_address == ip_address),
+            failed_attempt,
+            recent_failures,
+            LoginAttempt.email == email,
         )
     ) or 0
-    return recent_failures >= LOGIN_FAILURE_LIMIT
+    if email_failures >= LOGIN_EMAIL_FAILURE_LIMIT:
+        return True
+
+    ip_failures = db.scalar(
+        select(func.count(LoginAttempt.id)).where(
+            failed_attempt,
+            recent_failures,
+            LoginAttempt.ip_address == ip_address,
+        )
+    ) or 0
+    return ip_failures >= LOGIN_IP_FAILURE_LIMIT
 
 
 @app.post("/api/auth/login")
