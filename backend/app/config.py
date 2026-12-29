@@ -30,4 +30,12 @@ class Settings:
         for plan in ("starter", "growth", "professional", "business", "enterprise")
     }
 
+
+    smtp_host = os.getenv("SMTP_HOST", "")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_username = os.getenv("SMTP_USERNAME", "")
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+    smtp_from_email = os.getenv("SMTP_FROM_EMAIL", "")
+    smtp_use_tls = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+
 settings = Settings()
