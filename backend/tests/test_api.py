@@ -20,8 +20,8 @@ from app.admin import (
 from app.billing import verify_stripe_signature
 from app.catalog import export_products, import_products, validate_csv_for_user
 from app.database import Base
-from app.main import (AutomationPatch, CampaignPatch, ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, archive_product, create_product, delete_automation, delete_campaign, reset_password, update_automation, update_campaign, update_product, ResetPasswordIn, health)
-from app.models import AccountToken, Automation, EmailCampaign, LoginAttempt, Product, Subscription, SubscriptionPlan, User
+from app.main import (AutomationPatch, CampaignPatch, CustomerPatch, OrderPatch, SupplierPatch, ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, archive_product, create_product, delete_automation, delete_campaign, delete_customer, delete_order, delete_supplier, reset_password, update_automation, update_campaign, update_customer, update_order, update_supplier, update_product, ResetPasswordIn, health)
+from app.models import AccountToken, Automation, Customer, EmailCampaign, LoginAttempt, Order, Product, Supplier, Subscription, SubscriptionPlan, User
 from app.security import current_admin, create_token, decode_token, hash_password, verify_password
 
 
@@ -351,6 +351,57 @@ class CommercePilotApiTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 409)
         delete_automation(row.id, user=self.user, db=self.db)
         self.assertIsNone(self.db.get(Automation, row.id))
+
+    def test_customer_update_delete_and_order_history_protection(self):
+        customer = Customer(user_id=self.user.id, name="Original", email="old@example.com")
+        self.db.add(customer)
+        self.db.commit()
+        with self.assertRaises(HTTPException) as raised:
+            update_customer(customer.id, CustomerPatch(name="Changed"), user=self.other_user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 404)
+        update_customer(customer.id, CustomerPatch(name="Updated", marketing_consent=True), user=self.user, db=self.db)
+        self.assertEqual(self.db.get(Customer, customer.id).name, "Updated")
+        self.assertTrue(self.db.get(Customer, customer.id).marketing_consent)
+        self.db.add(Order(user_id=self.user.id, customer_id=customer.id, channel="manual", status="pending"))
+        self.db.commit()
+        with self.assertRaises(HTTPException) as raised:
+            delete_customer(customer.id, user=self.user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_order_update_delete_and_tenant_isolation(self):
+        customer = Customer(user_id=self.user.id, name="Buyer")
+        self.db.add(customer)
+        self.db.flush()
+        order = Order(user_id=self.user.id, customer_id=customer.id, channel="manual", status="pending", currency="USD", subtotal=10, shipping=0, fees=0, total=10)
+        self.db.add(order)
+        self.db.commit()
+        with self.assertRaises(HTTPException) as raised:
+            update_order(order.id, OrderPatch(status="paid"), user=self.other_user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 404)
+        update_order(order.id, OrderPatch(status="paid", total=12), user=self.user, db=self.db)
+        self.assertEqual(self.db.get(Order, order.id).status, "paid")
+        delete_order(order.id, user=self.user, db=self.db)
+        self.assertIsNone(self.db.get(Order, order.id))
+
+    def test_marketplace_order_cannot_be_deleted(self):
+        order = Order(user_id=self.user.id, external_order_id="market-123", channel="shopify", status="paid", currency="USD", total=10)
+        self.db.add(order)
+        self.db.commit()
+        with self.assertRaises(HTTPException) as raised:
+            delete_order(order.id, user=self.user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_supplier_update_and_delete_are_owner_scoped(self):
+        supplier = Supplier(user_id=self.user.id, name="Original Supplier")
+        self.db.add(supplier)
+        self.db.commit()
+        with self.assertRaises(HTTPException) as raised:
+            update_supplier(supplier.id, SupplierPatch(name="Wrong tenant"), user=self.other_user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 404)
+        update_supplier(supplier.id, SupplierPatch(name="Updated Supplier"), user=self.user, db=self.db)
+        self.assertEqual(self.db.get(Supplier, supplier.id).name, "Updated Supplier")
+        delete_supplier(supplier.id, user=self.user, db=self.db)
+        self.assertIsNone(self.db.get(Supplier, supplier.id))
 
     def test_campaign_update_and_delete_are_owner_scoped(self):
         row = EmailCampaign(user_id=self.user.id, name="Launch", subject="Hello", body_html="Body", status="draft")
