@@ -265,20 +265,27 @@ class CommercePilotApiTests(unittest.TestCase):
         self.assertFalse(verify_password("anything", "YQ==$Yg=="))
 
 
-    def test_login_rate_limit_counts_recent_failures_by_email_or_ip(self):
+    def test_login_rate_limit_uses_separate_email_and_ip_thresholds(self):
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc)
         for index in range(5):
             self.db.add(LoginAttempt(
-                email="target@example.com" if index < 3 else f"other{index}@example.com",
+                email="target@example.com",
+                ip_address=f"198.51.100.{index + 1}",
+                succeeded=False,
+                attempted_at=now,
+            ))
+        for index in range(20):
+            self.db.add(LoginAttempt(
+                email=f"other{index}@example.com",
                 ip_address="203.0.113.8",
                 succeeded=False,
                 attempted_at=now,
             ))
         self.db.commit()
-        self.assertTrue(_login_rate_limited(self.db, "target@example.com", "198.51.100.2", now))
+        self.assertTrue(_login_rate_limited(self.db, "target@example.com", "192.0.2.1", now))
         self.assertTrue(_login_rate_limited(self.db, "new@example.com", "203.0.113.8", now))
-        self.assertFalse(_login_rate_limited(self.db, "new@example.com", "198.51.100.2", now))
+        self.assertFalse(_login_rate_limited(self.db, "new@example.com", "192.0.2.1", now))
 
     def test_login_rate_limit_ignores_old_and_successful_attempts(self):
         from datetime import datetime, timedelta, timezone
