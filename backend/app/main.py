@@ -124,8 +124,12 @@ def seed_demo():
         db.close()
 
 @app.get("/health")
-def health():
-    return {"status":"ok","service":"CommercePilot API","environment":os.getenv("APP_ENV", "development")}
+def health(db: Session = Depends(get_db)):
+    try:
+        db.execute(select(1))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Database health check failed") from exc
+    return {"status":"ok","service":"CommercePilot API","environment":os.getenv("APP_ENV", "development"),"database":"connected"}
 
 @app.get("/api/plans")
 def plans(db: Session = Depends(get_db)):
