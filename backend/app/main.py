@@ -56,6 +56,17 @@ class ResetPasswordIn(BaseModel):
     token: str = Field(min_length=20, max_length=256)
     new_password: str = Field(min_length=10, max_length=128)
 
+class AIProductDescriptionIn(BaseModel):
+    title: str = Field(min_length=2, max_length=240)
+    category: str = Field(default="", max_length=120)
+    features: list[str] = Field(default_factory=list, max_length=20)
+    tone: str = Field(default="clear and persuasive", max_length=80)
+
+
+class AIChatIn(BaseModel):
+    message: str = Field(min_length=2, max_length=2000)
+
+
 
 ACCOUNT_TOKEN_MINUTES = 30
 
@@ -720,17 +731,6 @@ class CampaignPatch(BaseModel):
     subject: str | None = None
     body_html: str | None = None
     status: str | None = None
-
-class AIProductDescriptionIn(BaseModel):
-    title: str = Field(min_length=2, max_length=240)
-    category: str = Field(default="", max_length=120)
-    features: list[str] = Field(default_factory=list, max_length=20)
-    tone: str = Field(default="clear and persuasive", max_length=80)
-
-
-class AIChatIn(BaseModel):
-    message: str = Field(min_length=2, max_length=2000)
-
 
 class TicketIn(BaseModel):
     customer_email: str = ""
