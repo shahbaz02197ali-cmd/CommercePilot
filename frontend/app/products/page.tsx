@@ -31,6 +31,7 @@ export default function ProductsPage() {
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<number | null>(null);
 
@@ -53,6 +54,30 @@ export default function ProductsPage() {
     setToken(storedToken);
     load(storedToken).catch((e) => setError(e instanceof Error ? e.message : "Could not load products")).finally(() => setLoading(false));
   }, []);
+
+  async function generateDescription() {
+    if (form.title.trim().length < 2) {
+      setError("Enter a product title before generating a description.");
+      return;
+    }
+    setAiBusy(true);
+    setError("");
+    try {
+      const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const response = await fetch(base + "/api/ai/product-description", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ title: form.title, category: "", features: [], tone: "clear and persuasive" }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "AI description is unavailable");
+      setForm(current => ({ ...current, description: data.description }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "AI description is unavailable");
+    } finally {
+      setAiBusy(false);
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -141,7 +166,7 @@ export default function ProductsPage() {
             <div className="field"><label>Cost</label><input type="number" min="0" step="0.01" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} /></div>
             <div className="field"><label>Quantity</label><input type="number" min="0" step="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></div>
             <div className="field"><label>Status</label><select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="draft">Draft</option><option value="active">Active</option>{editingId && form.status === "archived" && <option value="archived">Archived</option>}</select></div>
-            <div className="field"><label>Description</label><textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Short product description" /></div>
+            <div className="field"><label>Description</label><textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Short product description" /><button type="button" className="btn btn-light" disabled={aiBusy || busy} onClick={generateDescription}>{aiBusy ? "Generating…" : "Generate with AI"}</button></div>
             <button className="btn" disabled={busy}>{busy ? "Saving…" : editingId ? "Save changes" : "Add product"}</button>
             {editingId && <button type="button" className="btn btn-light" onClick={() => { setEditingId(null); setForm(empty); }}>Cancel</button>}
           </form>
