@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "commercepilot-api": {
+      "root": "backend/",
+      "framework": "fastapi",
+      "entrypoint": "app.main:app"
+    },
+    "commercepilot-web": {
+      "root": "frontend/",
+      "framework": "nextjs"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": { "service": "commercepilot-api" } },
+    { "source": "/health", "destination": { "service": "commercepilot-api" } },
+    { "source": "/(.*)", "destination": { "service": "commercepilot-web" } }
+  ]
+}
