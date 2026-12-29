@@ -392,7 +392,6 @@ def mfa_verify_login(payload: MfaLoginIn, db: Session = Depends(get_db)):
     claimed = db.execute(update(MfaChallenge).where(
         MfaChallenge.id == challenge.id,
         MfaChallenge.used_at.is_(None),
-        MfaChallenge.expires_at > now,
         MfaChallenge.attempts < 5,
     ).values(used_at=now))
     if claimed.rowcount != 1:
