@@ -71,7 +71,7 @@ class ConnectedStore(Base):
     access_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     refresh_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    token_scopes: Mapped[str] = mapped_column(Text, default="")
+    token_scopes: Mapped[str] = mapped_column(Text, default="", server_default="")
     oauth_state_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     oauth_state_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
