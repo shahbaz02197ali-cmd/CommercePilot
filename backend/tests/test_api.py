@@ -20,8 +20,8 @@ from app.admin import (
 from app.billing import verify_stripe_signature
 from app.catalog import export_products, import_products, validate_csv_for_user
 from app.database import Base
-from app.main import ProductIn, ProductPatch, archive_product, create_product, update_product
-from app.models import Product, Subscription, SubscriptionPlan, User
+from app.main import ProductIn, ProductPatch, _login_rate_limited, archive_product, create_product, update_product
+from app.models import LoginAttempt, Product, Subscription, SubscriptionPlan, User
 from app.security import current_admin, create_token, decode_token, hash_password, verify_password
 
 
@@ -263,6 +263,35 @@ class CommercePilotApiTests(unittest.TestCase):
         self.assertFalse(verify_password("anything", "not-a-valid-hash"))
         self.assertFalse(verify_password("anything", "!!!!$!!!!"))
         self.assertFalse(verify_password("anything", "YQ==$Yg=="))
+
+
+    def test_login_rate_limit_counts_recent_failures_by_email_or_ip(self):
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        for index in range(5):
+            self.db.add(LoginAttempt(
+                email="target@example.com" if index < 3 else f"other{index}@example.com",
+                ip_address="203.0.113.8",
+                succeeded=False,
+                attempted_at=now,
+            ))
+        self.db.commit()
+        self.assertTrue(_login_rate_limited(self.db, "target@example.com", "198.51.100.2", now))
+        self.assertTrue(_login_rate_limited(self.db, "new@example.com", "203.0.113.8", now))
+        self.assertFalse(_login_rate_limited(self.db, "new@example.com", "198.51.100.2", now))
+
+    def test_login_rate_limit_ignores_old_and_successful_attempts(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        for index in range(8):
+            self.db.add(LoginAttempt(
+                email="target@example.com",
+                ip_address="203.0.113.8",
+                succeeded=(index % 2 == 0),
+                attempted_at=now - timedelta(minutes=30),
+            ))
+        self.db.commit()
+        self.assertFalse(_login_rate_limited(self.db, "target@example.com", "203.0.113.8", now))
 
 
 if __name__ == "__main__":
