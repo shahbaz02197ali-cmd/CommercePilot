@@ -38,5 +38,7 @@ class Settings:
     smtp_password = os.getenv("SMTP_PASSWORD", "")
     smtp_from_email = os.getenv("SMTP_FROM_EMAIL", "")
     smtp_use_tls = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+    gemini_api_key = os.getenv("GEMINI_API_KEY", "")
+    gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 settings = Settings()
