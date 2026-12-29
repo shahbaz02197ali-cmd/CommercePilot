@@ -10,7 +10,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func
 from .database import get_db, SessionLocal
-from .models import User, AccountToken, Product, Subscription, ConnectedStore, Order, Customer, InventoryMovement, Supplier, Automation, EmailCampaign, SupportTicket, LoginAttempt
+from .models import User, AccountToken, Product, Subscription, ConnectedStore, Order, Customer, InventoryMovement, Supplier, Automation, EmailCampaign, SupportTicket, LoginAttempt, MfaConfig, MfaRecoveryCode, MfaChallenge
 from .security import hash_password, verify_password, create_token, current_user
 from .config import settings
 from .email import send_account_link
@@ -19,6 +19,7 @@ from .admin import router as admin_router
 from .billing import router as billing_router
 from .catalog import router as catalog_router
 from .product_schemas import ProductIn, ProductPatch
+from .mfa import new_totp_secret, encrypt_secret, decrypt_secret, provisioning_uri, verify_totp, create_recovery_codes, recovery_code_hash
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -38,6 +39,10 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
+
+class MfaLoginIn(BaseModel):
+    challenge_token: str = Field(min_length=20, max_length=256)
+    code: str = Field(min_length=6, max_length=32)
 class EmailTokenIn(BaseModel):
     token: str = Field(min_length=20, max_length=256)
 
@@ -261,6 +266,121 @@ def reset_password(payload: ResetPasswordIn, db: Session = Depends(get_db)):
     db.commit()
     return {"message": "Password updated. Please sign in with your new password."}
 
+
+class MfaCodeIn(BaseModel):
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaDisableIn(MfaCodeIn):
+    password: str = Field(min_length=10, max_length=128)
+
+
+def _mfa_code_valid(config: MfaConfig, code: str) -> bool:
+    try:
+        return verify_totp(decrypt_secret(config.secret_encrypted), code)
+    except (ValueError, TypeError):
+        return False
+
+
+def _consume_recovery_code(db: Session, user_id: int, code: str) -> bool:
+    digest = recovery_code_hash(code)
+    row = db.scalar(select(MfaRecoveryCode).where(
+        MfaRecoveryCode.user_id == user_id,
+        MfaRecoveryCode.code_hash == digest,
+        MfaRecoveryCode.used_at.is_(None),
+    ))
+    if not row:
+        return False
+    row.used_at = datetime.now(timezone.utc)
+    return True
+
+
+@app.get("/api/auth/mfa")
+def mfa_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    config = db.scalar(select(MfaConfig).where(MfaConfig.user_id == user.id))
+    remaining = db.scalar(select(func.count(MfaRecoveryCode.id)).where(
+        MfaRecoveryCode.user_id == user.id,
+        MfaRecoveryCode.used_at.is_(None),
+    )) or 0
+    return {"enabled": bool(config and config.enabled), "recovery_codes_remaining": remaining}
+
+
+@app.post("/api/auth/mfa/setup")
+def mfa_setup(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    config = db.scalar(select(MfaConfig).where(MfaConfig.user_id == user.id))
+    if config and config.enabled:
+        raise HTTPException(409, "Two-factor authentication is already enabled")
+    secret = new_totp_secret()
+    if config:
+        config.secret_encrypted = encrypt_secret(secret)
+        config.failed_attempts = 0
+        config.locked_until = None
+    else:
+        config = MfaConfig(user_id=user.id, secret_encrypted=encrypt_secret(secret), enabled=False)
+        db.add(config)
+    db.commit()
+    return {"secret": secret, "otpauth_uri": provisioning_uri(secret, user.email), "message": "Add this account to your authenticator app, then confirm with its current six-digit code."}
+
+
+@app.post("/api/auth/mfa/confirm")
+def mfa_confirm(payload: MfaCodeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    config = db.scalar(select(MfaConfig).where(MfaConfig.user_id == user.id))
+    if not config or config.enabled:
+        raise HTTPException(400, "Start two-factor setup before confirming")
+    if not _mfa_code_valid(config, payload.code):
+        raise HTTPException(400, "Authenticator code is invalid or expired")
+    config.enabled = True
+    config.failed_attempts = 0
+    config.locked_until = None
+    db.query(MfaRecoveryCode).filter(MfaRecoveryCode.user_id == user.id).delete(synchronize_session=False)
+    codes = create_recovery_codes()
+    for code in codes:
+        db.add(MfaRecoveryCode(user_id=user.id, code_hash=recovery_code_hash(code)))
+    db.commit()
+    return {"enabled": True, "recovery_codes": codes, "message": "Save these recovery codes somewhere safe. They are shown only once."}
+
+
+@app.post("/api/auth/mfa/disable")
+def mfa_disable(payload: MfaDisableIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(401, "Incorrect password")
+    config = db.scalar(select(MfaConfig).where(MfaConfig.user_id == user.id, MfaConfig.enabled.is_(True)))
+    if not config or not _mfa_code_valid(config, payload.code):
+        raise HTTPException(400, "Authenticator code is invalid")
+    db.query(MfaRecoveryCode).filter(MfaRecoveryCode.user_id == user.id).delete(synchronize_session=False)
+    db.delete(config)
+    db.commit()
+    return {"enabled": False, "message": "Two-factor authentication disabled"}
+
+
+@app.post("/api/auth/mfa/verify-login")
+def mfa_verify_login(payload: MfaLoginIn, db: Session = Depends(get_db)):
+    challenge_hash = hashlib.sha256(payload.challenge_token.encode("utf-8")).hexdigest()
+    challenge = db.scalar(select(MfaChallenge).where(MfaChallenge.token_hash == challenge_hash))
+    now = datetime.now(timezone.utc)
+    if not challenge or challenge.used_at is not None:
+        raise HTTPException(401, "Login challenge is invalid or already used")
+    expires_at = challenge.expires_at.replace(tzinfo=timezone.utc) if challenge.expires_at.tzinfo is None else challenge.expires_at
+    if expires_at <= now or challenge.attempts >= 5:
+        challenge.used_at = now
+        db.commit()
+        raise HTTPException(401, "Login challenge expired. Sign in again.")
+    config = db.scalar(select(MfaConfig).where(MfaConfig.user_id == challenge.user_id, MfaConfig.enabled.is_(True)))
+    valid = bool(config and _mfa_code_valid(config, payload.code))
+    if not valid and config:
+        valid = _consume_recovery_code(db, challenge.user_id, payload.code)
+    if not valid:
+        challenge.attempts += 1
+        db.commit()
+        raise HTTPException(401, "Authenticator or recovery code is invalid")
+    challenge.used_at = now
+    db.commit()
+    user = db.get(User, challenge.user_id)
+    if not user or not user.is_active:
+        raise HTTPException(401, "Account unavailable")
+    return {"access_token": create_token(user.id), "token_type": "bearer", "user": {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role}}
+
+
 @app.post("/api/auth/login")
 def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
     email = payload.email.lower()
@@ -277,6 +397,16 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
         db.add(LoginAttempt(email=email, ip_address=ip_address, succeeded=False, attempted_at=now))
         db.commit()
         raise HTTPException(401, "Incorrect email or password")
+    mfa = db.scalar(select(MfaConfig).where(MfaConfig.user_id == user.id, MfaConfig.enabled.is_(True)))
+    if mfa:
+        challenge_token = secrets.token_urlsafe(32)
+        db.add(MfaChallenge(
+            user_id=user.id,
+            token_hash=hashlib.sha256(challenge_token.encode("utf-8")).hexdigest(),
+            expires_at=now + timedelta(minutes=5),
+        ))
+        db.commit()
+        return {"mfa_required": True, "challenge_token": challenge_token, "message": "Enter your authenticator code or a recovery code."}
     return {"access_token":create_token(user.id), "token_type":"bearer", "user":{"id":user.id,"email":user.email,"full_name":user.full_name,"role":user.role}}
 
 @app.get("/api/auth/me")
