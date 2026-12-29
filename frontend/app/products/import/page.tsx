@@ -39,7 +39,7 @@ export default function ProductCsvPage() {
     try {
       const body = new FormData();
       body.append("file", file);
-      const response = await fetch((process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000") + "/api/products/import/preview", {
+      const response = await fetch((process.env.NEXT_PUBLIC_API_URL || "") + "/api/products/import/preview", {
         method: "POST",
         headers: { Authorization: "Bearer " + token },
         body,
@@ -61,7 +61,7 @@ export default function ProductCsvPage() {
     try {
       const body = new FormData();
       body.append("file", file);
-      const response = await fetch((process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000") + "/api/products/import", {
+      const response = await fetch((process.env.NEXT_PUBLIC_API_URL || "") + "/api/products/import", {
         method: "POST",
         headers: { Authorization: "Bearer " + token },
         body,
@@ -82,7 +82,7 @@ export default function ProductCsvPage() {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch((process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000") + "/api/products/export", {
+      const response = await fetch((process.env.NEXT_PUBLIC_API_URL || "") + "/api/products/export", {
         headers: { Authorization: "Bearer " + token },
       });
       if (!response.ok) {
