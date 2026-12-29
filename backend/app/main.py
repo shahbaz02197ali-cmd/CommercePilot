@@ -558,6 +558,19 @@ class CampaignIn(BaseModel):
     subject: str = ""
     body_html: str = ""
 
+class AutomationPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=180)
+    trigger_event: str | None = Field(default=None, min_length=2, max_length=80)
+    action_type: str | None = Field(default=None, min_length=2, max_length=80)
+    enabled: bool | None = None
+    config_json: str | None = None
+
+class CampaignPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=180)
+    subject: str | None = None
+    body_html: str | None = None
+    status: str | None = None
+
 class TicketIn(BaseModel):
     customer_email: str = ""
     subject: str = Field(min_length=2, max_length=255)
@@ -625,6 +638,30 @@ def create_automation(payload: AutomationIn, user: User = Depends(current_user),
     db.add(row); db.commit(); db.refresh(row)
     return {"id":row.id,"message":"Automation saved. Execution engine/provider integration is not enabled yet."}
 
+@app.patch("/api/automations/{automation_id}")
+def update_automation(automation_id: int, payload: AutomationPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(Automation).where(Automation.id == automation_id, Automation.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Automation not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "At least one automation field must be provided")
+    if changes.get("enabled") is True:
+        raise HTTPException(409, "Automation execution is not available until its event and delivery providers are configured")
+    for key, value in changes.items():
+        setattr(row, key, value)
+    db.commit()
+    return {"id": row.id, "message": "Automation updated. Execution remains disabled until providers are configured."}
+
+@app.delete("/api/automations/{automation_id}")
+def delete_automation(automation_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(Automation).where(Automation.id == automation_id, Automation.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Automation not found")
+    db.delete(row)
+    db.commit()
+    return {"message": "Automation deleted"}
+
 @app.get("/api/campaigns")
 def list_campaigns(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.scalars(select(EmailCampaign).where(EmailCampaign.user_id == user.id).order_by(EmailCampaign.id.desc())).all()
@@ -635,6 +672,30 @@ def create_campaign(payload: CampaignIn, user: User = Depends(current_user), db:
     row = EmailCampaign(user_id=user.id, **payload.model_dump())
     db.add(row); db.commit(); db.refresh(row)
     return {"id":row.id,"status":row.status,"message":"Campaign draft saved. Email delivery provider is not configured."}
+
+@app.patch("/api/campaigns/{campaign_id}")
+def update_campaign(campaign_id: int, payload: CampaignPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(EmailCampaign).where(EmailCampaign.id == campaign_id, EmailCampaign.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Campaign not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "At least one campaign field must be provided")
+    if "status" in changes and changes["status"] not in ("draft", "archived"):
+        raise HTTPException(422, "Campaign status can only be draft or archived until delivery is configured")
+    for key, value in changes.items():
+        setattr(row, key, value)
+    db.commit()
+    return {"id": row.id, "status": row.status, "message": "Campaign updated. Sending is unavailable until a compliant email provider is configured."}
+
+@app.delete("/api/campaigns/{campaign_id}")
+def delete_campaign(campaign_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(EmailCampaign).where(EmailCampaign.id == campaign_id, EmailCampaign.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Campaign not found")
+    db.delete(row)
+    db.commit()
+    return {"message": "Campaign deleted"}
 
 @app.get("/api/support/tickets")
 def list_tickets(user: User = Depends(current_user), db: Session = Depends(get_db)):
