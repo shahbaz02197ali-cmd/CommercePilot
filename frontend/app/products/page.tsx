@@ -35,7 +35,7 @@ export default function ProductsPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
 
   async function load(nextToken: string) {
-    const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const base = process.env.NEXT_PUBLIC_API_URL || "";
     const response = await fetch(base + "/api/products", {
       headers: { Authorization: "Bearer " + nextToken },
     });
@@ -59,7 +59,7 @@ export default function ProductsPage() {
     setBusy(true);
     setError("");
     try {
-      const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const base = process.env.NEXT_PUBLIC_API_URL || "";
       const response = await fetch(base + "/api/products" + (editingId ? "/" + editingId : ""), {
         method: editingId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
@@ -100,7 +100,7 @@ export default function ProductsPage() {
   async function archive(id: number) {
     if (!confirm("Archive this product?")) return;
     try {
-      const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const base = process.env.NEXT_PUBLIC_API_URL || "";
       const response = await fetch(base + "/api/products/" + id, {
         method: "DELETE",
         headers: { Authorization: "Bearer " + token },
