@@ -27,7 +27,7 @@ export default function AdminPage() {
   const [busy, setBusy] = useState(false);
 
   async function api(path: string, options: RequestInit = {}) {
-    const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const base = process.env.NEXT_PUBLIC_API_URL || "";
     const response = await fetch(base + path, {
       ...options,
       headers: {
@@ -42,7 +42,7 @@ export default function AdminPage() {
   }
 
   async function load(nextToken: string, nextSearch = search, nextStatus = status) {
-    const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const base = process.env.NEXT_PUBLIC_API_URL || "";
     const params = new URLSearchParams({ search: nextSearch, status: nextStatus });
     const [overviewData, usersData] = await Promise.all([
       fetch(base + "/api/admin/overview", { headers: { Authorization: "Bearer " + nextToken } }).then(async (response) => {
