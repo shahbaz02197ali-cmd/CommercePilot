@@ -535,6 +535,28 @@ class OrderIn(BaseModel):
     total: float = Field(default=0, ge=0)
     customer_id: int | None = None
 
+class CustomerPatch(BaseModel):
+    email: EmailStr | None = None
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    country: str | None = Field(default=None, max_length=80)
+    marketing_consent: bool | None = None
+
+class SupplierPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=180)
+    email: str | None = Field(default=None, max_length=255)
+    country: str | None = Field(default=None, max_length=80)
+    notes: str | None = None
+
+class OrderPatch(BaseModel):
+    channel: str | None = Field(default=None, max_length=40)
+    status: str | None = Field(default=None, max_length=40)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    subtotal: float | None = Field(default=None, ge=0)
+    shipping: float | None = Field(default=None, ge=0)
+    fees: float | None = Field(default=None, ge=0)
+    total: float | None = Field(default=None, ge=0)
+    customer_id: int | None = None
+
 class InventoryIn(BaseModel):
     product_id: int
     quantity_delta: int
@@ -588,6 +610,30 @@ def create_customer(payload: CustomerIn, user: User = Depends(current_user), db:
     db.add(row); db.commit(); db.refresh(row)
     return {"id":row.id,"message":"Customer saved"}
 
+@app.patch("/api/customers/{customer_id}")
+def update_customer(customer_id: int, payload: CustomerPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(Customer).where(Customer.id == customer_id, Customer.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Customer not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "At least one customer field must be provided")
+    for key, value in changes.items():
+        setattr(row, key, value)
+    db.commit()
+    return {"id": row.id, "message": "Customer updated"}
+
+@app.delete("/api/customers/{customer_id}")
+def delete_customer(customer_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(Customer).where(Customer.id == customer_id, Customer.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Customer not found")
+    if db.scalar(select(Order.id).where(Order.customer_id == row.id).limit(1)):
+        raise HTTPException(409, "Customer has order history and cannot be deleted")
+    db.delete(row)
+    db.commit()
+    return {"message": "Customer deleted"}
+
 @app.get("/api/orders")
 def list_orders(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.scalars(select(Order).where(Order.user_id == user.id).order_by(Order.id.desc())).all()
@@ -600,6 +646,32 @@ def create_order(payload: OrderIn, user: User = Depends(current_user), db: Sessi
     row = Order(user_id=user.id, **payload.model_dump())
     db.add(row); db.commit(); db.refresh(row)
     return {"id":row.id,"message":"Order saved"}
+
+@app.patch("/api/orders/{order_id}")
+def update_order(order_id: int, payload: OrderPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(Order).where(Order.id == order_id, Order.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Order not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "At least one order field must be provided")
+    if changes.get("customer_id") is not None and not db.scalar(select(Customer.id).where(Customer.id == changes["customer_id"], Customer.user_id == user.id)):
+        raise HTTPException(404, "Customer not found")
+    for key, value in changes.items():
+        setattr(row, key, value)
+    db.commit()
+    return {"id": row.id, "message": "Order updated"}
+
+@app.delete("/api/orders/{order_id}")
+def delete_order(order_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(Order).where(Order.id == order_id, Order.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Order not found")
+    if row.external_order_id:
+        raise HTTPException(409, "Synced marketplace orders cannot be deleted")
+    db.delete(row)
+    db.commit()
+    return {"message": "Order deleted"}
 
 @app.get("/api/inventory/movements")
 def inventory_movements(user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -626,6 +698,28 @@ def create_supplier(payload: SupplierIn, user: User = Depends(current_user), db:
     row = Supplier(user_id=user.id, **payload.model_dump())
     db.add(row); db.commit(); db.refresh(row)
     return {"id":row.id,"message":"Supplier saved"}
+
+@app.patch("/api/suppliers/{supplier_id}")
+def update_supplier(supplier_id: int, payload: SupplierPatch, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(Supplier).where(Supplier.id == supplier_id, Supplier.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Supplier not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "At least one supplier field must be provided")
+    for key, value in changes.items():
+        setattr(row, key, value)
+    db.commit()
+    return {"id": row.id, "message": "Supplier updated"}
+
+@app.delete("/api/suppliers/{supplier_id}")
+def delete_supplier(supplier_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(Supplier).where(Supplier.id == supplier_id, Supplier.user_id == user.id))
+    if not row:
+        raise HTTPException(404, "Supplier not found")
+    db.delete(row)
+    db.commit()
+    return {"message": "Supplier deleted"}
 
 @app.get("/api/automations")
 def list_automations(user: User = Depends(current_user), db: Session = Depends(get_db)):
