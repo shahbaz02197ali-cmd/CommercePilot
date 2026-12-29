@@ -4,6 +4,7 @@ import hmac
 import io
 import json
 import unittest
+from unittest.mock import patch
 
 from fastapi import HTTPException
 from sqlalchemy import create_engine, select
@@ -20,7 +21,7 @@ from app.admin import (
 from app.billing import verify_stripe_signature
 from app.catalog import export_products, import_products, validate_csv_for_user
 from app.database import Base
-from app.main import (AutomationPatch, CampaignPatch, CustomerPatch, OrderPatch, StoreIn, StorePatch, SupplierPatch, ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, archive_product, create_product, create_store, delete_store, delete_automation, delete_campaign, delete_customer, delete_order, delete_supplier, reset_password, update_store, update_automation, update_campaign, update_customer, update_order, update_supplier, update_product, ResetPasswordIn, health)
+from app.main import (AutomationPatch, CampaignPatch, CustomerPatch, OrderPatch, StoreIn, StorePatch, SupplierPatch, ProductIn, ProductPatch, _consume_account_token, _issue_account_token, _login_rate_limited, _marketing_unsubscribe_token, archive_product, create_product, create_store, delete_store, delete_automation, delete_campaign, delete_customer, delete_order, delete_supplier, reset_password, send_campaign, unsubscribe_marketing, update_store, update_automation, update_campaign, update_customer, update_order, update_supplier, update_product, ResetPasswordIn, health)
 from app.models import AccountToken, Automation, ConnectedStore, Customer, EmailCampaign, LoginAttempt, Order, Product, Supplier, Subscription, SubscriptionPlan, User
 from app.security import current_admin, create_token, decode_token, hash_password, verify_password
 
@@ -427,6 +428,35 @@ class CommercePilotApiTests(unittest.TestCase):
         self.assertEqual(self.db.get(Supplier, supplier.id).email, "")
         delete_supplier(supplier.id, user=self.user, db=self.db)
         self.assertIsNone(self.db.get(Supplier, supplier.id))
+
+    def test_campaign_send_only_targets_opted_in_customers_and_is_single_use(self):
+        opted_in = Customer(user_id=self.user.id, email="yes@example.com", name="Yes", marketing_consent=True)
+        opted_out = Customer(user_id=self.user.id, email="no@example.com", name="No", marketing_consent=False)
+        other_tenant = Customer(user_id=self.other_user.id, email="other@example.com", name="Other", marketing_consent=True)
+        campaign = EmailCampaign(user_id=self.user.id, name="Launch", subject="Hello", body_html="<p>Offer</p>", status="draft")
+        self.db.add_all([opted_in, opted_out, other_tenant, campaign])
+        self.db.commit()
+        with patch("app.main.send_marketing_campaign", return_value=1) as deliver:
+            result = send_campaign(campaign.id, user=self.user, db=self.db)
+        self.assertEqual(result["sent_count"], 1)
+        self.assertEqual(self.db.get(EmailCampaign, campaign.id).status, "sent")
+        recipients = deliver.call_args.args[0]
+        self.assertEqual([item[0] for item in recipients], ["yes@example.com"])
+        with self.assertRaises(HTTPException) as raised:
+            send_campaign(campaign.id, user=self.user, db=self.db)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_marketing_unsubscribe_requires_valid_signature_and_revokes_consent(self):
+        customer = Customer(user_id=self.user.id, email="yes@example.com", marketing_consent=True)
+        self.db.add(customer)
+        self.db.commit()
+        token = _marketing_unsubscribe_token(self.user.id, customer.id)
+        result = unsubscribe_marketing(customer.id, user_id=self.user.id, token=token, db=self.db)
+        self.assertFalse(self.db.get(Customer, customer.id).marketing_consent)
+        self.assertIn("unsubscribed", result["message"].lower())
+        with self.assertRaises(HTTPException) as raised:
+            unsubscribe_marketing(customer.id, user_id=self.user.id, token="invalid", db=self.db)
+        self.assertEqual(raised.exception.status_code, 400)
 
     def test_campaign_update_and_delete_are_owner_scoped(self):
         row = EmailCampaign(user_id=self.user.id, name="Launch", subject="Hello", body_html="Body", status="draft")
