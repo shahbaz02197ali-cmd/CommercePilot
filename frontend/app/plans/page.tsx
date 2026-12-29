@@ -28,7 +28,7 @@ export default function PlansPage() {
   const [busy, setBusy] = useState(false);
 
   async function authorized(path: string, options: RequestInit = {}) {
-    const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const base = process.env.NEXT_PUBLIC_API_URL || "";
     const response = await fetch(base + path, {
       ...options,
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, ...(options.headers || {}) },
@@ -39,7 +39,7 @@ export default function PlansPage() {
   }
 
   async function load(nextToken: string) {
-    const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const base = process.env.NEXT_PUBLIC_API_URL || "";
     const headers = { Authorization: "Bearer " + nextToken };
     const [planData, subscriptionData, historyData] = await Promise.all([
       fetch(base + "/api/plans").then((r) => r.json()),
